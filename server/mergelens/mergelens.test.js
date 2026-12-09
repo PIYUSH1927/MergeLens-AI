@@ -105,6 +105,10 @@ test("OTP sending reports provider rejection and uses the configured sender", as
     data: null, error: { statusCode: 403, name: "validation_error", message: "Sending domain not verified" },
   }));
   const oldSender = process.env.RESEND_FROM_EMAIL;
+  const oldGmailUser = process.env.EMAIL_USER;
+  const oldGmailPass = process.env.EMAIL_PASS;
+  delete process.env.EMAIL_USER;
+  delete process.env.EMAIL_PASS;
   process.env.RESEND_FROM_EMAIL = "verification@example.com";
   const app = require("../app");
   const server = app.listen(0, "127.0.0.1");
@@ -124,7 +128,46 @@ test("OTP sending reports provider rejection and uses the configured sender", as
     const accepted = await sendOtp();
     assert.equal(accepted.status, 200);
     assert.equal((await accepted.json()).message, "OTP sent successfully");
+
+    const originalFetch = global.fetch;
+    const previousKey = process.env.BREVO_API_KEY;
+    const previousSender = process.env.BREVO_SENDER_EMAIL;
+    process.env.BREVO_API_KEY = "test-brevo-key";
+    process.env.BREVO_SENDER_EMAIL = "sender@example.com";
+    const requests = [];
+    t.mock.method(global, "fetch", (url, options) => {
+      if (url !== "https://api.brevo.com/v3/smtp/email") return originalFetch(url, options);
+      requests.push(JSON.parse(options.body));
+      return Promise.resolve(new Response(JSON.stringify({ messageId: "brevo-message-id" }), { status: 201 }));
+    });
+    try {
+      assert.equal((await sendOtp()).status, 200);
+      assert.deepEqual(requests[0].sender, { email: "sender@example.com", name: "MergeLens AI" });
+      assert.deepEqual(requests[0].to, [{ email: "new-user@example.net" }]);
+      assert.equal(send.mock.callCount(), 2);
+
+      process.env.EMAIL_USER = "sender@gmail.com";
+      process.env.EMAIL_PASS = "abcd efgh ijkl mnop";
+      const mailer = require("nodemailer");
+      const sendMail = t.mock.fn(async () => ({ accepted: ["new-user@example.net"] }));
+      const smtp = t.mock.method(mailer, "createTransport", () => ({ sendMail }));
+      assert.equal((await sendOtp()).status, 200);
+      assert.deepEqual(smtp.mock.calls[0].arguments[0].auth, {
+        user: "sender@gmail.com", pass: "abcdefghijklmnop",
+      });
+      assert.equal(sendMail.mock.calls[0].arguments[0].to, "new-user@example.net");
+      assert.equal(requests.length, 1);
+    } finally {
+      if (previousKey === undefined) delete process.env.BREVO_API_KEY;
+      else process.env.BREVO_API_KEY = previousKey;
+      if (previousSender === undefined) delete process.env.BREVO_SENDER_EMAIL;
+      else process.env.BREVO_SENDER_EMAIL = previousSender;
+    }
   } finally {
+    if (oldGmailUser === undefined) delete process.env.EMAIL_USER;
+    else process.env.EMAIL_USER = oldGmailUser;
+    if (oldGmailPass === undefined) delete process.env.EMAIL_PASS;
+    else process.env.EMAIL_PASS = oldGmailPass;
     if (oldSender === undefined) delete process.env.RESEND_FROM_EMAIL;
     else process.env.RESEND_FROM_EMAIL = oldSender;
     await new Promise(resolve => server.close(resolve));

@@ -6,6 +6,7 @@ const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 const axios = require("axios");
 const { Resend } = require("resend");
+const nodemailer = require("nodemailer");
 const { frontendOrigin } = require("../config/frontend");
 
 const router = express.Router();
@@ -17,8 +18,6 @@ require("../config/passport");
 const blacklistedTokens = new Set();
 
 let otpStore = {};
-
-const resend = new Resend(process.env.RESEND_API_KEY);
 
 const generateOtp = () => Math.floor(1000 + Math.random() * 9000).toString();
 
@@ -32,11 +31,64 @@ router.post("/sendotp", async (req, res) => {
   const senderEmail = process.env.RESEND_FROM_EMAIL || "onboarding@resend.dev";
 
   try {
+    const subject = "Your MergeLens AI verification code";
+    const text = `Your MergeLens AI verification code is ${otp}.`;
+    const gmailUser = process.env.EMAIL_USER?.trim();
+    const gmailPassword = process.env.EMAIL_PASS?.replace(/\s/g, "");
+    if (gmailUser || gmailPassword) {
+      if (!gmailUser || !gmailPassword) {
+        console.error("Gmail verification email is missing sender configuration");
+        return res.status(503).json({ message: "Verification email is currently unavailable." });
+      }
+      const transport = nodemailer.createTransport({
+        host: "smtp.gmail.com", port: 465, secure: true,
+        auth: { user: gmailUser, pass: gmailPassword },
+        connectionTimeout: 10000, greetingTimeout: 10000, socketTimeout: 15000,
+      });
+      const result = await transport.sendMail({
+        from: { name: "MergeLens AI", address: gmailUser }, to: email, subject, text,
+      });
+      if (!result.accepted?.length) {
+        return res.status(502).json({ message: "Gmail did not accept the verification email." });
+      }
+      otpStore[email] = otp;
+      return res.json({ message: "OTP sent successfully" });
+    }
+
+    const brevoKey = process.env.BREVO_API_KEY;
+    const brevoSender = process.env.BREVO_SENDER_EMAIL;
+    if (brevoKey || brevoSender) {
+      if (!brevoKey || !brevoSender) {
+        console.error("Brevo verification email is missing sender configuration");
+        return res.status(503).json({ message: "Verification email is currently unavailable." });
+      }
+      const response = await fetch("https://api.brevo.com/v3/smtp/email", {
+        method: "POST",
+        headers: { "api-key": brevoKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sender: { email: brevoSender, name: "MergeLens AI" },
+          to: [{ email }],
+          subject,
+          textContent: text,
+        }),
+        signal: AbortSignal.timeout(10000),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.messageId) {
+        console.error("Brevo verification email rejected", response.status);
+        return res.status(502).json({ message: "The email provider could not send the verification code. Try again later." });
+      }
+      otpStore[email] = otp;
+      return res.json({ message: "OTP sent successfully" });
+    }
+
+    if (!process.env.RESEND_API_KEY) {
+      return res.status(503).json({ message: "Verification email is currently unavailable." });
+    }
+
+    const resend = new Resend(process.env.RESEND_API_KEY);
     const { data, error } = await resend.emails.send({
-      from: `MergeLens AI <${senderEmail}>`,
-      to: email,
-      subject: "Your MergeLens AI verification code",
-      text: `Your MergeLens AI verification code is ${otp}.`,
+      from: `MergeLens AI <${senderEmail}>`, to: email, subject, text,
     });
     if (error || !data?.id) {
       console.error("Verification email rejected", error?.name || "missing_message_id", error?.statusCode);
@@ -51,7 +103,7 @@ router.post("/sendotp", async (req, res) => {
     otpStore[email] = otp;
     res.status(200).json({ message: "OTP sent successfully" });
   } catch (error) {
-    console.error("Verification email failed", error.name);
+    console.error("Verification email failed", error.code || error.name);
     res.status(502).json({ message: "Could not send the verification code. Try again later." });
   }
 });
