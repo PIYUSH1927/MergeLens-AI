@@ -6,10 +6,11 @@ const User = require("../models/User");
 const { authenticate } = require("./authRoutes");
 
 const router = express.Router();
+const enterprisePlan = /^Enterprise Plan\b/i;
 const standardPrices = { Pro: 499, Enterprise: 1499 };
 
 // Set to false after the live checkout test to restore standard prices.
-const temporaryCheckoutPricing = true;
+const temporaryCheckoutPricing = false;
 
 function checkoutPrices() {
   return {
@@ -55,6 +56,9 @@ router.post("/create-order", authenticate, gateway, handle(async (req, res) => {
   if (typeof plan !== "string" || !Object.hasOwn(standardPrices, plan)) {
     return res.status(400).json({ message: "Select an available plan" });
   }
+  if (plan === "Pro" && enterprisePlan.test(req.user.currentPlan || "")) {
+    return res.status(409).json({ message: "Pro is already included with Enterprise." });
+  }
   const { prices } = checkoutPrices();
   // Older clients still expect an order at their displayed standard amount.
   const amount = requestedPlan == null ? standardPrices[plan] : prices[plan];
@@ -80,18 +84,21 @@ router.post("/verify-payment", authenticate, gateway, handle(async (req, res) =>
   if (!order) return res.sendStatus(404);
   const plan = order.plan || legacyPlan(order.amount);
   if (typeof plan !== "string" || !Object.hasOwn(standardPrices, plan)) return res.sendStatus(404);
-  const currentPlan = plan + " Plan";
+  const purchasedPlan = plan + " Plan";
   const payment = await req.razorpay.payments.fetch(paymentId);
   if (payment.status !== "captured" || payment.order_id !== orderId ||
       payment.amount !== order.amount * 100 || payment.currency !== order.currency) {
     return res.status(409).json({ message: "Razorpay has not confirmed this payment" });
   }
-  await mongoose.connection.transaction(async session => {
+  const currentPlan = await mongoose.connection.transaction(async session => {
     const changed = await Order.updateOne({ _id: order._id, status: "pending" },
       { status: "paid", paymentId }, { session });
-    if (!changed.modifiedCount) return;
-    await User.updateOne({ _id: req.user._id }, { currentPlan, planExpiry: null }, { session });
+    if (!changed.modifiedCount) return req.user.currentPlan || purchasedPlan;
+    const userFilter = { _id: req.user._id };
+    if (plan === "Pro") userFilter.currentPlan = { $not: enterprisePlan };
+    const activated = await User.updateOne(userFilter, { currentPlan: purchasedPlan, planExpiry: null }, { session });
     await Payment.create([{ paymentId, orderId, signature, amount: order.amount }], { session });
+    return plan === "Pro" && activated.matchedCount === 0 ? "Enterprise Plan" : purchasedPlan;
   });
   res.json({ success: true, paymentId, currentPlan });
 }));

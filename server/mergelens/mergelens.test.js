@@ -265,7 +265,7 @@ test("PR quota uses the account and UTC calendar month and blocks overflow befor
   assert.equal(write.mock.callCount(), 1);
 });
 
-test("both INR 1 test orders activate the persisted plan after capture", async t => {
+test("standard-price orders activate their persisted plans after capture", async t => {
   const { createHmac } = require("node:crypto");
   const mongoose = require("mongoose");
   const Razorpay = require("razorpay");
@@ -291,11 +291,11 @@ test("both INR 1 test orders activate the persisted plan after capture", async t
   t.mock.method(mongoose.connection, "transaction", async callback => callback({}));
   t.mock.method(Razorpay.prototype, "addResources", function () {
     this.orders = { create: async ({ amount }) => {
-      assert.equal(amount, 100);
+      assert.equal(amount, orders.size === 0 ? 49900 : 149900);
       return { id: "order_" + (orders.size + 1) };
     } };
     this.payments = { fetch: async id => ({
-      status: "captured", amount: 100, currency: "INR", order_id: "order_" + id.slice(4),
+      status: "captured", amount: orders.get("order_" + id.slice(4)).amount * 100, currency: "INR", order_id: "order_" + id.slice(4),
     }) };
   });
 
@@ -310,13 +310,13 @@ test("both INR 1 test orders activate the persisted plan after capture", async t
     });
 
     const quote = await call("/billing/prices");
-    assert.deepEqual(await quote.json(), { testing: true, prices: { Pro: 1, Enterprise: 1 } });
+    assert.deepEqual(await quote.json(), { testing: false, prices: { Pro: 499, Enterprise: 1499 } });
 
     for (const plan of ["Pro", "Enterprise"]) {
       const response = await call("/create-order", { plan });
       assert.equal(response.status, 200);
       const { orderId, amount } = await response.json();
-      assert.equal(amount, 100);
+      assert.equal(amount, plan === "Pro" ? 49900 : 149900);
       assert.equal(orders.get(orderId).plan, plan);
       const paymentId = "pay_" + orderId.slice(6);
       const signature = createHmac("sha256", settings.RAZORPAY_SECRET).update(orderId + "|" + paymentId).digest("hex");
@@ -327,6 +327,11 @@ test("both INR 1 test orders activate the persisted plan after capture", async t
       assert.equal(verified.status, 200);
       assert.equal((await verified.json()).currentPlan, plan + " Plan");
     }
+    user.currentPlan = "Enterprise Plan";
+    const downgrade = await call("/create-order", { plan: "Pro" });
+    assert.equal(downgrade.status, 409);
+    assert.match((await downgrade.json()).message, /included with Enterprise/);
+    assert.equal(orders.size, 2);
     assert.deepEqual(updateUser.mock.calls.map(call => call.arguments[1]), [
       { currentPlan: "Pro Plan", planExpiry: null },
       { currentPlan: "Enterprise Plan", planExpiry: null },
