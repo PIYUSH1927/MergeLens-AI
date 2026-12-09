@@ -29,7 +29,7 @@ const Job = model("MergeLensJob", {
 }, [[{ status: 1, available: 1 }, {}]]);
 const Report = model("MergeLensReport", {
   workspace: Schema.Types.ObjectId, repository: Schema.Types.ObjectId,
-  repositoryName: String, pr: Number, title: String, head: String, base: String,
+  repositoryName: String, headRepositoryName: String, pr: Number, title: String, head: String, base: String,
   author: String, baseBranch: String, headBranch: String, url: String, changedFiles: Number,
   findings: [Schema.Types.Mixed], ai: Schema.Types.Mixed, warning: String,
 }, [[{ workspace: 1, createdAt: -1 }, {}], [{ workspace: 1, repository: 1, pr: 1, head: 1, base: 1 }, { unique: true }]]);

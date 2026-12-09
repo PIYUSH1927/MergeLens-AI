@@ -3,6 +3,7 @@ const { Workspace, Repository, Document, Edge, Job, Report } = require("./models
 const { sourcePath, contractPath, ignored, parse, matches, changes } = require("./parser");
 const { embed, explain } = require("./gemini");
 const { djangoEndpoints } = require("./django");
+const { changedCalls, consumerFindings } = require("./consumerImpact");
 const User = require("../models/User");
 const { withPlan, reserveAnalysis } = require("./planLimits");
 
@@ -123,6 +124,24 @@ async function djangoBaseSnapshot(workspace, repository, token, base, sha) {
   return [...snapshot.values()].includes(undefined) ? null : snapshot;
 }
 
+async function loadProviders(workspace, consumerId) {
+  const repositories = await Repository.find({
+    workspace, _id: { $ne: consumerId }, status: { $ne: "revoked" },
+  }).select("fullName indexedSha indexedFiles status warning").lean();
+  return Promise.all(repositories.map(async repository => {
+    const files = repository.indexedSha ? await Document.find({
+      workspace, repository: repository._id, sha: repository.indexedSha,
+    }).select("ast.endpoints ast.django").lean() : [];
+    const endpoints = files.flatMap(file => file.ast?.endpoints || []);
+    endpoints.push(...djangoEndpoints(files.map(file => file.ast?.django)));
+    return {
+      name: repository.fullName, endpoints,
+      complete: repository.status === "ready" && files.length > 0 && files.length === repository.indexedFiles &&
+        endpoints.length > 0 && !/partial|syntax|unavailable for these file types/i.test(repository.warning || ""),
+    };
+  }));
+}
+
 async function analyze(workspace, repository, token, number) {
   const base = repoPath(repository.fullName);
   const pull = await github(token, `${base}/pulls/${number}`);
@@ -145,6 +164,7 @@ async function analyze(workspace, repository, token, number) {
   const after = { endpoints: [] };
   let unsupported = false;
   const pythonEdits = [];
+  const newCalls = [];
   for (const file of relevant.slice(0, 60)) {
     const oldPath = file.previous_filename || file.filename;
     const original = file.status === "added" || !canAnalyze(oldPath) ? "" : await read(token, base, oldPath, comparisonBase);
@@ -157,6 +177,7 @@ async function analyze(workspace, repository, token, number) {
     const newAst = parse(file.filename, modified);
     before.endpoints.push(...oldAst.endpoints);
     after.endpoints.push(...newAst.endpoints);
+    newCalls.push(...changedCalls(oldAst.consumers, newAst.consumers));
     if (oldAst.django || newAst.django) pythonEdits.push({ oldPath, path: file.filename, django: newAst.django });
   }
   let djangoPartial = false;
@@ -181,10 +202,19 @@ async function analyze(workspace, repository, token, number) {
     return { ...change, affected, manual, severity: affected.length && change.type === "endpoint removed" ? "high" : "medium",
       confidence: affected.length && supported ? "likely" : "uncertain" };
   });
+  if (newCalls.length) {
+    const inferred = await Edge.find({ workspace: workspace._id, consumer: repository.fullName }).distinct("producer");
+    const manual = workspace.links.filter(link => link.consumer === repository.fullName).map(link => link.producer);
+    const localCalls = newCalls.filter(call => !after.endpoints.some(endpoint => matches(endpoint, call)));
+    if (localCalls.length) {
+      const providers = await loadProviders(workspace._id, repository._id);
+      findings.push(...consumerFindings(localCalls, providers, new Set([...inferred, ...manual])));
+    }
+  }
   const filter = { workspace: workspace._id, repository: repository._id, pr: number,
     head: pull.head.sha, base: comparisonBase };
   const previous = await Report.findOne(filter).lean();
-  const ai = previous && JSON.stringify(previous.findings) === JSON.stringify(findings) &&
+  const ai = workspace.shareWithGemini && previous && JSON.stringify(previous.findings) === JSON.stringify(findings) &&
     previous.ai.status === "complete" ? previous.ai : await explain(workspace, findings);
   const unindexed = await Repository.countDocuments({ workspace: workspace._id, status: { $ne: "ready" } });
   const warning = [comparisonWarning,
@@ -196,7 +226,7 @@ async function analyze(workspace, repository, token, number) {
   ].filter(Boolean).join(" ");
   if (!await Repository.exists({ _id: repository._id, status: { $ne: "revoked" } })) return;
   await Report.updateOne(filter, {
-    title: pull.title, repositoryName: repository.fullName, findings, ai, warning,
+    title: pull.title, repositoryName: repository.fullName, headRepositoryName: alias, findings, ai, warning,
     author: pull.user?.login, baseBranch: pull.base.ref, headBranch: pull.head.ref,
     url: "https://github.com/" + repository.fullName + "/pull/" + number, changedFiles: pull.changed_files,
   }, { upsert: true });

@@ -11,7 +11,7 @@ MergeLens AI helps you find which repositories may be affected when a pull reque
 - Sign in with GitHub or email and organize repositories into workspaces.
 - Choose a branch for each repository and track indexing progress.
 - Explore a directional dependency graph and add relationships manually.
-- Analyze pull requests and review affected repositories, file references, and confidence levels.
+- Analyze pull requests in either direction. Producer changes can flag indexed consumers, and new or changed consumer calls are checked against indexed provider routes and methods. Unverified calls appear with provider coverage and source evidence.
 - Enable AI explanations to get plain-language summaries and suggested fixes. This is enabled by default and can be turned off in Workspace Settings. The analysis service receives selected API contract metadata, such as field names and HTTP methods.
 - Manage your profile and plan. Enterprise accounts can open the direct support form from Profile.
 

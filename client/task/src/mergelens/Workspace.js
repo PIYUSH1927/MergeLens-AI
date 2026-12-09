@@ -257,7 +257,17 @@ export default function Workspace({ onSignOut }) {
                 {detail.findings.map((finding, index) => <article key={index}>
                   <h4>{finding.method.toUpperCase()} {finding.route} · {finding.type}</h4>
                   <p>{finding.severity} severity · {finding.confidence} confidence</p>
-                  <a href={`https://github.com/${detail.repositoryName}/blob/${detail.base}/${finding.path.split("/").map(encodeURIComponent).join("/")}#L${finding.line}`} target="_blank" rel="noreferrer">{finding.path}:{finding.line}</a>
+                  <a href={`https://github.com/${finding.direction === "consumer" ? detail.headRepositoryName || detail.repositoryName : detail.repositoryName}/blob/${finding.direction === "consumer" ? detail.head : detail.base}/${finding.path.split("/").map(encodeURIComponent).join("/")}#L${finding.line}`} target="_blank" rel="noreferrer">{finding.path}:{finding.line}</a>
+                  {finding.direction === "consumer" && <>
+                    <p>{finding.verification === "no providers connected" ? "Connect and index a provider repository to verify this call." :
+                      finding.verification === "provider coverage incomplete" ? "Provider index coverage is incomplete. This call could not be verified." :
+                        "No matching route and method found in the checked provider indexes."}</p>
+                    {finding.providerChecks?.map(provider => <p key={provider.name}>
+                      {provider.name}
+                      {provider.methods.length > 0 && " ? Indexed methods for this route: " + provider.methods.map(method => method.toUpperCase()).join(", ")}
+                      {!provider.complete && " ? Limited index coverage"}
+                    </p>)}
+                  </>}
                   {finding.fields.length > 0 && <p>Fields removed: {finding.fields.join(", ")}</p>}
                   {finding.manual?.length > 0 && <p>Manually linked repositories: {finding.manual.join(", ")}</p>}
                   {finding.affected.map((item, i) => <p key={i}>{item.consumer} · {item.path}:{item.line}{item.relatedFields?.length > 0 && " · Matching field reads: " + item.relatedFields.map(field => field.name + " (line " + field.line + ")").join(", ")}</p>)}

@@ -442,3 +442,26 @@ test("matches Spring Boot RequestMapping with aliased Flutter HTTP and named Dio
   assert.equal(calls.length, 2);
   assert.ok(calls.every(call => matches(endpoint, call)));
 });
+
+test("consumer PR checks a changed call against connected providers", () => {
+  const { changedCalls, consumerFindings } = require("./consumerImpact");
+  const before = parse("screen.ts", 'fetch("/api/users"); fetch("/api/keep");');
+  const after = parse("screen.ts", '\nfetch("/api/customers", { method: "POST" }); fetch("/api/keep");');
+  const calls = changedCalls(before.consumers, after.consumers);
+  assert.deepEqual(calls.map(({ method, route, line }) => [method, route, line]), [["post", "/api/customers", 2]]);
+  const provider = { name: "team/backend", complete: true, endpoints: [
+    { route: "/api/customers", method: "get" },
+  ] };
+  const unrelated = { name: "team/other", complete: true, endpoints: [
+    { route: "/api/customers", method: "post" },
+  ] };
+  const [finding] = consumerFindings(calls, [provider, unrelated], new Set([provider.name]));
+  assert.equal(finding.direction, "consumer");
+  assert.equal(finding.type, "API method not found");
+  assert.deepEqual(finding.providerChecks, [{ name: provider.name, complete: true, methods: ["get"] }]);
+  assert.deepEqual(consumerFindings(calls, [provider, unrelated], new Set()), []);
+  assert.equal(consumerFindings(calls, [{ ...provider, complete: false }], new Set())[0].verification, "provider coverage incomplete");
+  assert.equal(consumerFindings(calls, [], new Set())[0].verification, "no providers connected");
+  assert.deepEqual(changedCalls(after.consumers, before.consumers).map(call => call.route), ["/api/users"]);
+  assert.deepEqual(changedCalls(after.consumers, [after.consumers[1]]), []);
+});
