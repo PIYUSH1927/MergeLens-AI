@@ -1,7 +1,8 @@
 const { github, pages, installationToken, repoPath } = require("./github");
 const { Workspace, Repository, Document, Edge, Job, Report } = require("./models");
-const { sourcePath, ignored, parse, matches, changes } = require("./parser");
+const { sourcePath, contractPath, ignored, parse, matches, changes } = require("./parser");
 const { embed, explain } = require("./gemini");
+const { djangoEndpoints } = require("./django");
 const User = require("../models/User");
 const { withPlan, reserveAnalysis } = require("./planLimits");
 
@@ -32,12 +33,12 @@ async function rebuildGraph(workspace) {
   const edges = [];
   for (const [i, files] of snapshots.entries()) {
     const producer = repositories[i].fullName;
-    for (const file of files) {
-      for (const endpoint of file.ast.endpoints) {
-        for (const { consumer, usage } of consumers) {
-          if (consumer !== producer && matches(endpoint, usage) && edges.length < 5000) {
-            edges.push({ workspace, producer, consumer, endpoint, usage });
-          }
+    const endpoints = files.flatMap(file => file.ast.endpoints);
+    endpoints.push(...djangoEndpoints(files.map(file => file.ast.django)));
+    for (const endpoint of endpoints) {
+      for (const { consumer, usage } of consumers) {
+        if (consumer !== producer && matches(endpoint, usage) && edges.length < 5000) {
+          edges.push({ workspace, producer, consumer, endpoint, usage });
         }
       }
     }
@@ -54,7 +55,8 @@ async function index(workspace, repository, token) {
   const eligible = tree.tree.filter(file => file.type === "blob" && file.mode !== "120000" && file.size <= 150000 &&
     sourcePath.test(file.path) && !ignored.test(file.path));
   const limit = Number(process.env.INDEX_FILE_LIMIT || 500);
-  const files = eligible.slice(0, limit);
+  const files = [...eligible.filter(file => contractPath.test(file.path)),
+    ...eligible.filter(file => !contractPath.test(file.path))].slice(0, limit);
   const previous = new Map(await Document.find({
     repository: repository._id, sha: repository.indexedSha || "",
   }).lean().then(rows => rows.map(row => [row.path, row.ast])));
@@ -63,7 +65,7 @@ async function index(workspace, repository, token) {
   let embeddingWarning = "";
   for (const file of files) {
     const old = previous.get(file.path);
-    const ast = old?.hash === file.sha && old.propertyReads ? old : {
+    const ast = old?.hash === file.sha && old.propertyReads && (!pythonPath(file.path) || Object.hasOwn(old, "django")) ? old : {
       ...parse(file.path, (await read(token, base, file.path, commit.sha)) ?? ""), hash: file.sha,
     };
     incomplete ||= ast.syntaxIncomplete;
@@ -87,12 +89,38 @@ async function index(workspace, repository, token) {
     return;
   }
   const warning = [tree.truncated || eligible.length > limit ? "Index is partial. GitHub or the file limit omitted files." : "",
+    files.length && !files.some(file => contractPath.test(file.path)) ? "Source files indexed. REST contract detection is unavailable for these file types." : "",
     incomplete ? "Some files contain syntax the parser could not fully resolve." : "", embeddingWarning].filter(Boolean).join(" ");
   await Repository.updateOne({ _id: repository._id }, {
     indexedSha: commit.sha, indexedFiles: files.length, indexedAt: new Date(), status: "ready", warning,
   });
   await rebuildGraph(workspace._id);
   await Document.deleteMany({ repository: repository._id, sha: { $ne: commit.sha } });
+}
+
+const pythonPath = path => /\.py$/i.test(path || "") && !ignored.test(path);
+
+async function djangoBaseSnapshot(workspace, repository, token, base, sha) {
+  const commit = await github(token, base + "/commits/" + encodeURIComponent(sha));
+  const tree = await github(token, base + "/git/trees/" + encodeURIComponent(commit.commit.tree.sha) + "?recursive=1");
+  const files = tree.tree.filter(file => file.type === "blob" && file.mode !== "120000" && pythonPath(file.path));
+  const cached = new Map((await Document.find({ workspace: workspace._id, repository: repository._id, path: /\.py$/i })
+    .select("path ast.hash ast.django").lean()).map(file => [file.path, file.ast]));
+  const snapshot = new Map();
+  const missing = files.filter(file => {
+    const ast = cached.get(file.path);
+    if (!ast || ast.hash !== file.sha || !Object.hasOwn(ast, "django")) return true;
+    snapshot.set(file.path, ast.django);
+    return false;
+  });
+  if (tree.truncated || missing.length > 120 || missing.some(file => file.size > 150000)) return null;
+  for (let i = 0; i < missing.length; i += 5) {
+    await Promise.all(missing.slice(i, i + 5).map(async file => {
+      const source = await read(token, base, file.path, sha);
+      snapshot.set(file.path, source === null ? undefined : parse(file.path, source).django);
+    }));
+  }
+  return [...snapshot.values()].includes(undefined) ? null : snapshot;
 }
 
 async function analyze(workspace, repository, token, number) {
@@ -109,21 +137,39 @@ async function analyze(workspace, repository, token, number) {
   } catch {
     comparisonWarning = "GitHub could not resolve the merge base. The comparison uses the target branch tip.";
   }
-  const relevant = files.filter(file => sourcePath.test(file.filename) && !ignored.test(file.filename));
+  const canAnalyze = path => path && contractPath.test(path) && !ignored.test(path);
+  const relevant = files.filter(file => canAnalyze(file.filename) || canAnalyze(file.previous_filename));
+  const hasIndexOnlyFiles = files.some(({ filename }) => sourcePath.test(filename) && !ignored.test(filename) && !contractPath.test(filename));
   const graph = await Edge.find({ workspace: workspace._id, producer: repository.fullName }).lean();
   const before = { endpoints: [] };
   const after = { endpoints: [] };
   let unsupported = false;
+  const pythonEdits = [];
   for (const file of relevant.slice(0, 60)) {
     const oldPath = file.previous_filename || file.filename;
-    const original = file.status === "added" ? "" : await read(token, base, oldPath, comparisonBase);
-    const modified = file.status === "removed" ? "" : await read(token, base, file.filename, pull.head.sha);
+    const original = file.status === "added" || !canAnalyze(oldPath) ? "" : await read(token, base, oldPath, comparisonBase);
+    const modified = file.status === "removed" || !canAnalyze(file.filename) ? "" : await read(token, base, file.filename, pull.head.sha);
     if (original === null || modified === null) {
       unsupported = true;
       continue;
     }
-    before.endpoints.push(...parse(oldPath, original).endpoints);
-    after.endpoints.push(...parse(file.filename, modified).endpoints);
+    const oldAst = parse(oldPath, original);
+    const newAst = parse(file.filename, modified);
+    before.endpoints.push(...oldAst.endpoints);
+    after.endpoints.push(...newAst.endpoints);
+    if (oldAst.django || newAst.django) pythonEdits.push({ oldPath, path: file.filename, django: newAst.django });
+  }
+  let djangoPartial = false;
+  if (pythonEdits.length) {
+    const complete = !unsupported && relevant.length <= 60 && pull.changed_files <= files.length;
+    const snapshot = complete && await djangoBaseSnapshot(workspace, repository, token, base, comparisonBase);
+    if (!snapshot) djangoPartial = true;
+    else {
+      before.endpoints.push(...djangoEndpoints([...snapshot.values()]));
+      for (const edit of pythonEdits) snapshot.delete(edit.oldPath);
+      for (const edit of pythonEdits) if (edit.django) snapshot.set(edit.path, edit.django);
+      after.endpoints.push(...djangoEndpoints([...snapshot.values()]));
+    }
   }
   const findings = changes(before, after).map(change => {
     const affected = graph.filter(edge => matches(change, edge.usage)).map(({ consumer, usage }) => {
@@ -144,6 +190,8 @@ async function analyze(workspace, repository, token, number) {
   const warning = [comparisonWarning,
     relevant.length > 60 || pull.changed_files > files.length ? "Analysis is partial because the pull request exceeds the file limit." : "",
     unsupported ? "Some changed files exceeded snapshot limits." : "",
+    djangoPartial ? "Django REST analysis needs an available Python snapshot within the file limits." : "",
+    hasIndexOnlyFiles ? "REST contract detection is unavailable for some changed file types." : "",
     unindexed ? "Some workspace repositories are not fully indexed." : "",
   ].filter(Boolean).join(" ");
   if (!await Repository.exists({ _id: repository._id, status: { $ne: "revoked" } })) return;

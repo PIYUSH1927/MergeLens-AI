@@ -351,3 +351,94 @@ test("standard-price orders activate their persisted plans after capture", async
     await new Promise(resolve => server.close(resolve));
   }
 });
+
+test("indexes Python and detects FastAPI and Flask response-contract changes", () => {
+  const python = [
+    'router = APIRouter(prefix="/api")',
+    '@router.get("/users/{user_id}")',
+    'async def user(user_id: int):',
+    '    return {"id": user_id, "name": "Jo"}',
+    '@app.route("/users/<int:user_id>", methods=["POST", "PATCH"])',
+    'def update(user_id):',
+    '    return jsonify(id=user_id, name="Jo")',
+  ].join("\n");
+  assert.equal(sourcePath.test("src/api.py"), true);
+  const before = parse("src/api.py", python);
+  assert.deepEqual(before.endpoints.map(item => [item.route, item.method, item.fields]), [
+    ["/api/users/{user_id}", "get", ["id", "name"]],
+    ["/users/<int:user_id>", "post", ["id", "name"]],
+    ["/users/<int:user_id>", "patch", ["id", "name"]],
+  ]);
+  const after = parse("src/api.py", python.replace(', "name": "Jo"', ""));
+  const [change] = changes(before, after);
+  assert.deepEqual(change.fields, ["name"]);
+  assert.ok(matches(change, parse("screen.tsx", 'fetch("/api/users/42")').consumers[0]));
+});
+
+test("finds a Spring route used by Retrofit, Flutter, and Python clients", () => {
+  const java = '@RequestMapping("/api")\nclass Users {\n @GetMapping("/{id}")\n User find() {}\n}';
+  const [endpoint] = parse("Users.java", java).endpoints;
+  assert.equal(endpoint.route, "/api/{id}");
+  for (const [file, source] of [
+    ["Api.kt", 'import retrofit2.http.GET\n@GET("api/42")\nfun user()'],
+    ["screen.dart", "final result = http.get(Uri.parse('https://example.test/api/42'));"],
+    ["client.py", 'result = requests.get("https://example.test/api/42")'],
+  ]) {
+    assert.ok(matches(endpoint, parse(file, source).consumers[0]), file);
+  }
+  assert.equal(sourcePath.test("main.rs"), true);
+  assert.equal(parse("main.rs", "fn main() {}").syntaxIncomplete, false);
+});
+
+test("resolves Django URL includes, DRF routers, API views and serializer field changes across files", () => {
+  const { djangoEndpoints } = require("./django");
+  const files = {
+    "project/urls.py": 'urlpatterns = [path("api/", include("accounts.urls"))]',
+    "accounts/urls.py": [
+      "from .views import UserViewSet, health, Profile",
+      "router = DefaultRouter()",
+      'router.register("users", UserViewSet)',
+      'urlpatterns = [path("", include(router.urls)), path("health/", health), path("profile/", Profile.as_view())]',
+    ].join("\n"),
+    "accounts/views.py": [
+      "from .serializers import UserSerializer",
+      "class UserViewSet(viewsets.ReadOnlyModelViewSet):",
+      "    serializer_class = UserSerializer",
+      '@api_view(["GET", "POST"])',
+      "def health(request):",
+      "    pass",
+      "class Profile(APIView):",
+      "    def get(self, request):",
+      "        pass",
+    ].join("\n"),
+    "accounts/serializers.py": [
+      "class UserSerializer(serializers.ModelSerializer):",
+      "    password = serializers.CharField(write_only=True)",
+      "    class Meta:",
+      '        fields = ["id", "name", "password"]',
+    ].join("\n"),
+  };
+  const build = sources => djangoEndpoints(Object.entries(sources).map(([path, source]) => parse(path, source).django));
+  const before = build(files);
+  assert.deepEqual(before.map(({ route, method }) => [route, method]), [
+    ["/api/users", "get"], ["/api/users/{id}", "get"], ["/api/health", "get"],
+    ["/api/health", "post"], ["/api/profile", "get"],
+  ]);
+  assert.deepEqual(before[0].fields, ["id", "name"]);
+  const after = build({ ...files, "accounts/serializers.py": files["accounts/serializers.py"].replace('"name", ', "") });
+  const [change] = changes({ endpoints: before }, { endpoints: after });
+  assert.deepEqual(change.fields, ["name"]);
+  assert.equal(matches(change, parse("screen.dart", 'await dio.get("/api/users/5");').consumers[0]), false);
+  assert.ok(matches(before[1], parse("screen.dart", 'await dio.get("/api/users/5");').consumers[0]));
+});
+
+test("matches Spring Boot RequestMapping with aliased Flutter HTTP and named Dio clients", () => {
+  const spring = '@RequestMapping("/api")\nclass Users {\n @RequestMapping(method = RequestMethod.POST, path = "/users")\n User create() {}\n}';
+  const [endpoint] = parse("Users.java", spring).endpoints;
+  assert.equal(endpoint.route, "/api/users");
+  assert.equal(endpoint.method, "post");
+  const dart = 'import "package:http/http.dart" as net;\nfinal client = Dio();\nnet.post(Uri.parse("https://example.test/api/users"));\nclient.post("/api/users");';
+  const calls = parse("screen.dart", dart).consumers;
+  assert.equal(calls.length, 2);
+  assert.ok(calls.every(call => matches(endpoint, call)));
+});

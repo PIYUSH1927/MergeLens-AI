@@ -101,7 +101,7 @@ For semantic retrieval, create an Atlas Vector Search index named `ripple_vector
 - **React and React Flow** render workspace management, job status, the dependency graph, and PR reports.
 - **Express** serves authenticated workspace and billing routes and verifies signed GitHub webhooks.
 - **MongoDB** stores workspaces, PR reports, indexing jobs, dependency records, plan usage, and cached vectors.
-- **The worker** reads commit-pinned JavaScript and TypeScript snapshots from GitHub. Tree-sitter detects incomplete syntax, and the TypeScript Compiler API extracts symbols, REST routes, and HTTP consumers. Unchanged Git blobs reuse earlier results.
+- **The worker** reads commit-pinned source snapshots from GitHub and reuses results for unchanged Git blobs. JavaScript, TypeScript, and React Native use the existing Tree-sitter and TypeScript Compiler API analysis. Python supports literal FastAPI and Flask routes and simple JSON responses. Django REST Framework support resolves common Django path/include declarations, simple and default routers, API views, standard viewset actions, and explicit serializer fields across files. Django PR analysis compares changed metadata against a commit-pinned Python snapshot within the file limits. Java, Kotlin, and Groovy support common Spring mapping annotations, while C# supports literal ASP.NET route attributes. HTTP client detection includes Retrofit, Flutter HTTP/Dio, Python requests/httpx, Faraday, and Laravel Http calls with literal URLs. Other source files, including Go, Rust, Swift, and C/C++, can be indexed for file coverage. Dynamic URLs and framework-generated contracts can require additional rules.
 
 ## Try it with two repos
 

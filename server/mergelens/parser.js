@@ -3,11 +3,14 @@ const javascript = require("tree-sitter-javascript");
 const grammars = require("tree-sitter-typescript");
 const ts = require("typescript");
 
-const sourcePath = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
-const ignored = /(?:^|\/)(?:node_modules|dist|build|coverage|vendor|\.[^/]+)(?:\/|$)|(?:\.min|\.generated)\./i;
+const { parseAdditional, sourcePath } = require("./languages");
+const jsPath = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
+const contractPath = /\.(?:[cm]?[jt]s|[jt]sx|py|java|kt|groovy|cs|dart|rb|php)$/i;
+const ignored = /(?:^|\/)(?:node_modules|dist|build|coverage|vendor|venv|__pycache__|target|\.[^/]+)(?:\/|$)|(?:\.min|\.generated)\./i;
 const methods = new Set(["get", "post", "put", "patch", "delete"]);
 
 function parse(path, source) {
+  if (!jsPath.test(path)) return parseAdditional(path, source);
   const parser = new Parser();
   parser.setLanguage(/\.tsx$/i.test(path) ? grammars.tsx : /\.[cm]?ts$/i.test(path) ? grammars.typescript : javascript);
   // The native parser defaults to a 32 KB input buffer. Size it for the accepted snapshot.
@@ -76,7 +79,8 @@ function parse(path, source) {
 const normalize = route => route.replace(/\/+$/, "").replace(/\/:[^/]+/g, "/:");
 const matches = (endpoint, consumer) => {
   if (endpoint.method !== consumer.method) return false;
-  const producer = normalize(endpoint.route).split("/");
+  const producer = normalize(endpoint.route).split("/").map(part =>
+    /^(?:\{[^{}]+\}|<[^<>]+>)$/.test(part) ? ":" : part);
   const target = normalize(consumer.route).split("/");
   return producer.length === target.length && producer.every((part, index) => part === ":" || part === target[index]);
 };
@@ -91,7 +95,7 @@ function changes(before, after) {
   });
 }
 
-module.exports = { parse, changes, matches, sourcePath, ignored };
+module.exports = { parse, changes, matches, sourcePath, contractPath, ignored };
 
 
 
