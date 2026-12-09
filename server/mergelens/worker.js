@@ -3,6 +3,7 @@ const { Workspace, Repository, Document, Edge, Job, Report } = require("./models
 const { sourcePath, ignored, parse, matches, changes } = require("./parser");
 const { embed, explain } = require("./gemini");
 const User = require("../models/User");
+const { withPlan, reserveAnalysis } = require("./planLimits");
 
 async function access(workspace, repository) {
 
@@ -163,9 +164,22 @@ async function analyze(workspace, repository, token, number) {
   }
 }
 
-async function enqueue(repository, type, pr, key = require("node:crypto").randomUUID()) {
-  await Job.updateOne({ key }, { $setOnInsert: { key, workspace: repository.workspace,
-    repository: repository._id, type, pr, status: "queued", available: new Date() } }, { upsert: true });
+async function enqueue(repository, type, pr, key = require("node:crypto").randomUUID(), session) {
+  async function insert(jobSession) {
+    await Job.updateOne({ key }, { $setOnInsert: { key, workspace: repository.workspace,
+      repository: repository._id, type, pr, status: "queued", available: new Date() } },
+    { upsert: true, session: jobSession });
+  }
+
+  if (type !== "analysis") return insert(session);
+  const workspace = await Workspace.findById(repository.workspace).select("owner");
+  if (!workspace) return;
+  return withPlan(workspace.owner, async (plan, limits, jobSession) => {
+    if (await Job.exists({ key }).session(jobSession)) return;
+    if (!await Repository.exists({ _id: repository._id, workspace: workspace._id }).session(jobSession)) return;
+    await reserveAnalysis(workspace.owner, plan, limits.analysesPerMonth, jobSession);
+    await insert(jobSession);
+  });
 }
 
 function startWorker(type) {

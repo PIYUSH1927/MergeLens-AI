@@ -177,7 +177,7 @@ router.post("/resetpassword", async (req, res) => {
 
 router.post("/register", async (req, res) => {
   try {
-    const { firstName, lastName, email, password, phone, currentPlan, Imports } = req.body;
+    const { firstName, lastName, email, password, phone } = req.body;
 
     const existingUser = await User.findOne({ email });
     if (existingUser) {

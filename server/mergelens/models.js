@@ -12,7 +12,7 @@ const Workspace = model("MergeLensWorkspace", {
   name: { type: String, required: true },
   links: [Schema.Types.Mixed],
   publishChecks: Boolean,
-  shareWithGemini: Boolean,
+  shareWithGemini: { type: Boolean, default: true },
 });
 const Repository = model("MergeLensRepository", {
   workspace: { type: Schema.Types.ObjectId, required: true },

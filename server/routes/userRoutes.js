@@ -1,6 +1,7 @@
 ﻿const express = require("express");
 const User = require("../models/User");
 const { authenticate } = require("./authRoutes");
+const { planFor } = require("../mergelens/planLimits");
 
 const router = express.Router();
 const publicFields = "firstName lastName email phone currentPlan Imports planExpiry githubId username avatar";
@@ -13,7 +14,9 @@ router.get("/:id", async (req, res, next) => {
   try {
     const user = await User.findById(req.user.id).select(publicFields);
     if (!user) return res.sendStatus(404);
-    res.json(user);
+    const profile = user.toObject();
+    if (planFor(profile) === "Free") profile.currentPlan = "Free Plan (\u20b90/month)";
+    res.json(profile);
   } catch (error) {
     next(error);
   }

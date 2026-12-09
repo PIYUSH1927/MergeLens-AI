@@ -6,11 +6,13 @@ const { authenticate } = require("../routes/authRoutes");
 const { Workspace, Repository, Document, Edge, Job, Report, Cache } = require("./models");
 const { github, pages, repositoryInstallation, repoPath } = require("./github");
 const { enqueue, rebuildGraph } = require("./worker");
+const { limits, enforceLimit, withPlan } = require("./planLimits");
 
 const router = express.Router();
 const name = z.string().trim().min(1).max(80);
 const fullName = z.string().regex(/^[\w.-]+\/[\w.-]+$/).max(200);
 const handle = action => (req, res, next) => Promise.resolve(action(req, res, next)).catch(next);
+router.get("/plans", (req, res) => res.json(limits));
 router.use(authenticate);
 
 router.get("/me", (req, res) => res.json({
@@ -34,7 +36,16 @@ router.get("/workspaces", handle(async (req, res) => {
   res.json(await Workspace.find({ owner: req.user._id }).sort("name").lean());
 }));
 router.post("/workspaces", handle(async (req, res) => {
-  res.status(201).json(await Workspace.create({ owner: req.user._id, name: name.parse(req.body.name) }));
+  const details = { owner: req.user._id, name: name.parse(req.body.name) };
+  const workspace = await withPlan(req.user._id, async (plan, limits, session) => {
+    if (limits.workspaces !== null) {
+      const count = await Workspace.countDocuments({ owner: req.user._id }).session(session);
+      enforceLimit(plan, count, limits.workspaces, "workspaces");
+    }
+    const [created] = await Workspace.create([details], { session });
+    return created;
+  });
+  res.status(201).json(workspace);
 }));
 router.use("/workspaces/:id", handle(async (req, res, next) => {
   if (isValidObjectId(req.params.id)) {
@@ -97,12 +108,26 @@ router.post(workspacePath + "/repositories", handle(async (req, res) => {
       return res.status(403).json({ error: "This GitHub App installation does not cover the repository" });
     }
   }
-  const repo = await Repository.findOneAndUpdate({ workspace: req.workspace._id, githubId: metadata.id },
-    { $set: { fullName: metadata.full_name, branch, installationId: body.installationId || null, status: "queued",
-      language: metadata.language, visibility: metadata.visibility, defaultBranch: metadata.default_branch,
-      url: "https://github.com/" + metadata.full_name } },
-    { upsert: true, new: true });
-  await enqueue(repo, "index");
+  const repo = await withPlan(req.user._id, async (plan, limits, session) => {
+    const workspace = await Workspace.findOne({ _id: req.workspace._id, owner: req.user._id }).session(session);
+    if (!workspace) {
+      const error = new Error("Workspace not found");
+      error.status = 404;
+      throw error;
+    }
+    const filter = { workspace: workspace._id, githubId: metadata.id };
+    if (limits.repositoriesPerWorkspace !== null && !await Repository.exists(filter).session(session)) {
+      const count = await Repository.countDocuments({ workspace: workspace._id }).session(session);
+      enforceLimit(plan, count, limits.repositoriesPerWorkspace, "repositories per workspace");
+    }
+    const connected = await Repository.findOneAndUpdate(filter, {
+      $set: { fullName: metadata.full_name, branch, installationId: body.installationId || null, status: "queued",
+        language: metadata.language, visibility: metadata.visibility, defaultBranch: metadata.default_branch,
+        url: "https://github.com/" + metadata.full_name },
+    }, { upsert: true, new: true, session });
+    await enqueue(connected, "index", undefined, undefined, session);
+    return connected;
+  });
   res.status(202).json(repo);
 }));
 router.use(workspacePath + "/repositories/:repo", handle(async (req, res, next) => {
@@ -165,7 +190,11 @@ async function webhook(req, res) {
       await enqueue(repo, "index", undefined, delivery + ":" + repo.id);
     } else if (event === "pull_request" && ["opened", "reopened", "synchronize", "ready_for_review"].includes(data.action) &&
                data.pull_request.base.ref === repo.branch) {
-      await enqueue(repo, "analysis", data.number, delivery + ":" + repo.id);
+      try {
+        await enqueue(repo, "analysis", data.number, delivery + ":" + repo.id);
+      } catch (error) {
+        if (error.code !== "PLAN_LIMIT") throw error;
+      }
     }
   }
   res.sendStatus(202);

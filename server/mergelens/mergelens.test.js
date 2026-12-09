@@ -39,6 +39,9 @@ test("HTTP entrypoints deny anonymous access and invalid webhook signatures", as
     await new Promise(resolve => server.once("listening", resolve));
     const origin = "http://127.0.0.1:" + server.address().port;
     assert.equal((await fetch(origin + "/api/ping")).status, 200);
+    const plans = await fetch(origin + "/api/mergelens/plans");
+    assert.equal(plans.status, 200);
+    assert.equal((await plans.json()).Free.analysesPerMonth, 10);
     assert.equal((await fetch(origin + "/api/mergelens/workspaces")).status, 401);
     assert.equal((await fetch(origin + "/api/ripple/workspaces")).status, 401);
     assert.equal((await fetch(origin + "/api/user/123")).status, 401);
@@ -107,6 +110,9 @@ test("OTP sending reports provider rejection and uses the configured sender", as
   const oldSender = process.env.RESEND_FROM_EMAIL;
   const oldGmailUser = process.env.EMAIL_USER;
   const oldGmailPass = process.env.EMAIL_PASS;
+  const providerKeys = ["OTP_EMAIL_PROVIDER", "BREVO_API_KEY", "GMAIL_OAUTH_REFRESH_TOKEN"];
+  const previousProvider = Object.fromEntries(providerKeys.map(key => [key, process.env[key]]));
+  for (const key of providerKeys) delete process.env[key];
   delete process.env.EMAIL_USER;
   delete process.env.EMAIL_PASS;
   process.env.RESEND_FROM_EMAIL = "verification@example.com";
@@ -152,6 +158,10 @@ test("OTP sending reports provider rejection and uses the configured sender", as
       else process.env.RENDER = previousRender;
     }
   } finally {
+    for (const [key, value] of Object.entries(previousProvider)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
     if (oldGmailUser === undefined) delete process.env.EMAIL_USER;
     else process.env.EMAIL_USER = oldGmailUser;
     if (oldGmailPass === undefined) delete process.env.EMAIL_PASS;
@@ -220,4 +230,38 @@ test("Brevo can send an OTP over HTTPS using the configured Gmail address", asyn
     }
     await new Promise(resolve => server.close(resolve));
   }
+});
+
+test("AI explanations default to on and preserve an explicit off setting", () => {
+  const { Workspace } = require("./models");
+  assert.equal(new Workspace({ name: "New workspace" }).shareWithGemini, true);
+  assert.equal(Workspace.hydrate({ name: "Existing workspace", shareWithGemini: false }).shareWithGemini, false);
+});
+
+test("plan enforcement allows use up to the cap and treats expired paid plans as Free", () => {
+  const { limits, planFor, enforceLimit } = require("./planLimits");
+  const today = new Date("2026-12-09T00:00:00Z");
+  assert.equal(planFor({ currentPlan: "Pro Plan", planExpiry: "2026-12-10" }, today), "Pro");
+  assert.equal(planFor({ currentPlan: "Enterprise Plan", planExpiry: "2026-12-08" }, today), "Free");
+  assert.equal(planFor({ currentPlan: "Enterprise Plan" }, today), "Free");
+  assert.doesNotThrow(() => enforceLimit("Free", 9, limits.Free.analysesPerMonth, "PR analyses"));
+  assert.throws(() => enforceLimit("Free", 10, limits.Free.analysesPerMonth, "PR analyses"),
+    { status: 429, code: "PLAN_LIMIT" });
+  assert.doesNotThrow(() => enforceLimit("Enterprise", 10000, limits.Enterprise.analysesPerMonth, "PR analyses"));
+});
+
+test("PR quota uses the account and UTC calendar month and blocks overflow before writing", async t => {
+  const { Usage } = require("./models");
+  const { reserveAnalysis } = require("./planLimits");
+  const session = {};
+  const date = new Date("2026-12-01T00:30:00+01:00");
+  let count = 9;
+  const read = t.mock.method(Usage, "findOne", () => ({ session: async () => ({ count }) }));
+  const write = t.mock.method(Usage, "updateOne", async () => ({ modifiedCount: 1 }));
+  await reserveAnalysis("account-a", "Free", 10, session, date);
+  assert.deepEqual(read.mock.calls[0].arguments[0], { key: "pr-analysis:account-a:2026-11" });
+  assert.deepEqual(write.mock.calls[0].arguments[1], { $inc: { count: 1 } });
+  count = 10;
+  await assert.rejects(reserveAnalysis("account-a", "Free", 10, session, date), { code: "PLAN_LIMIT" });
+  assert.equal(write.mock.callCount(), 1);
 });
