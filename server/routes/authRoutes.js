@@ -7,6 +7,7 @@ const User = require("../models/User");
 const axios = require("axios");
 const { Resend } = require("resend");
 const nodemailer = require("nodemailer");
+const { sendGmailVerification } = require("../config/gmailApi");
 const { frontendOrigin } = require("../config/frontend");
 
 const router = express.Router();
@@ -35,9 +36,51 @@ router.post("/sendotp", async (req, res) => {
     const text = `Your MergeLens AI verification code is ${otp}.`;
     const gmailUser = process.env.EMAIL_USER?.trim();
     const gmailPassword = process.env.EMAIL_PASS?.replace(/\s/g, "");
-    // Render's free tier blocks outbound SMTP. Default to an HTTPS provider there.
-    const provider = process.env.OTP_EMAIL_PROVIDER ||
-      (process.env.RENDER !== "true" && (gmailUser || gmailPassword) ? "gmail" : "resend");
+    const clientId = process.env.GMAIL_OAUTH_CLIENT_ID;
+    const clientSecret = process.env.GMAIL_OAUTH_CLIENT_SECRET;
+    const refreshToken = process.env.GMAIL_OAUTH_REFRESH_TOKEN;
+    const localGmail = process.env.RENDER !== "true" && (gmailUser || gmailPassword);
+    const brevoKey = process.env.BREVO_API_KEY;
+    const defaultProvider = localGmail ? "gmail" : "resend";
+    const configuredProvider = brevoKey ? "brevo" : refreshToken ? "gmail-api" : defaultProvider;
+    const provider = process.env.OTP_EMAIL_PROVIDER || configuredProvider;
+
+    if (provider === "brevo") {
+      const sender = process.env.BREVO_SENDER_EMAIL || gmailUser;
+      if (!brevoKey || !sender) {
+        console.error("Brevo verification email is missing sender configuration");
+        return res.status(503).json({ message: "Verification email is currently unavailable." });
+      }
+      const response = await fetch("https://api.brevo.com/v3/smtp/email", {
+        method: "POST",
+        headers: { "api-key": brevoKey, "Content-Type": "application/json" },
+        body: JSON.stringify({
+          sender: { name: "MergeLens AI", email: sender },
+          to: [{ email }],
+          subject,
+          textContent: text,
+        }),
+        redirect: "error",
+        signal: AbortSignal.timeout(10000),
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok || !result.messageId) {
+        console.error("Brevo verification email rejected", response.status);
+        return res.status(502).json({ message: "The email provider could not send the verification code. Try again later." });
+      }
+      otpStore[email] = otp;
+      return res.json({ message: "OTP sent successfully" });
+    }
+
+    if (provider === "gmail-api") {
+      if (!gmailUser || !clientId || !clientSecret || !refreshToken) {
+        console.error("Gmail API verification email is missing OAuth configuration");
+        return res.status(503).json({ message: "Verification email is currently unavailable." });
+      }
+      await sendGmailVerification({ from: gmailUser, to: email, subject, text, clientId, clientSecret, refreshToken });
+      otpStore[email] = otp;
+      return res.json({ message: "OTP sent successfully" });
+    }
 
     if (provider === "gmail") {
       if (!gmailUser || !gmailPassword) {

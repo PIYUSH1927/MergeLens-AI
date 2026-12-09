@@ -161,3 +161,63 @@ test("OTP sending reports provider rejection and uses the configured sender", as
     await new Promise(resolve => server.close(resolve));
   }
 });
+
+test("Gmail API sends a MIME message over HTTPS using a refreshed access token", async t => {
+  const { sendGmailVerification } = require("../config/gmailApi");
+  const http = t.mock.method(global, "fetch", async url => new Response(JSON.stringify(
+    url === "https://oauth2.googleapis.com/token" ? { access_token: "test-access" } : { id: "test-message" }
+  )));
+
+  await sendGmailVerification({
+    from: "sender@gmail.com", to: "recipient@example.net",
+    subject: "Verification code", text: "Your code is 1234.",
+    clientId: "test-client", clientSecret: "test-secret", refreshToken: "test-refresh",
+  });
+
+  const [[tokenUrl, tokenRequest], [mailUrl, mailRequest]] = http.mock.calls.map(call => call.arguments);
+  assert.equal(tokenUrl, "https://oauth2.googleapis.com/token");
+  assert.equal(tokenRequest.body.get("grant_type"), "refresh_token");
+  assert.equal(tokenRequest.body.get("refresh_token"), "test-refresh");
+  assert.equal(mailUrl, "https://gmail.googleapis.com/gmail/v1/users/me/messages/send");
+  assert.equal(mailRequest.headers.Authorization, "Bearer test-access");
+  const mime = Buffer.from(JSON.parse(mailRequest.body).raw, "base64url").toString("utf8");
+  assert.match(mime, /From: MergeLens AI <sender@gmail\.com>/);
+  assert.match(mime, /To: recipient@example\.net/);
+  assert.match(mime, /Your code is 1234\./);
+});
+
+test("Brevo can send an OTP over HTTPS using the configured Gmail address", async t => {
+  const app = require("../app");
+  const server = app.listen(0, "127.0.0.1");
+  const settings = {
+    OTP_EMAIL_PROVIDER: "brevo", BREVO_API_KEY: "test-key",
+    BREVO_SENDER_EMAIL: "sender@gmail.com",
+  };
+  const previous = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+  Object.assign(process.env, settings);
+  const fetchLocal = global.fetch;
+  const apiRequests = [];
+  t.mock.method(global, "fetch", async (url, options) => {
+    if (url !== "https://api.brevo.com/v3/smtp/email") return fetchLocal(url, options);
+    apiRequests.push(options);
+    return new Response(JSON.stringify({ messageId: "test-message-id" }), { status: 201 });
+  });
+  try {
+    await new Promise(resolve => server.once("listening", resolve));
+    const response = await fetch("http://127.0.0.1:" + server.address().port + "/api/auth/sendotp", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: "new-user@example.net" }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal(apiRequests[0].headers["api-key"], "test-key");
+    const message = JSON.parse(apiRequests[0].body);
+    assert.deepEqual(message.sender, { name: "MergeLens AI", email: "sender@gmail.com" });
+    assert.deepEqual(message.to, [{ email: "new-user@example.net" }]);
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await new Promise(resolve => server.close(resolve));
+  }
+});
