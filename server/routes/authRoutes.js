@@ -23,24 +23,36 @@ const resend = new Resend(process.env.RESEND_API_KEY);
 const generateOtp = () => Math.floor(1000 + Math.random() * 9000).toString();
 
 router.post("/sendotp", async (req, res) => {
-  const { email } = req.body;
-
-  if (!email) return res.status(400).json({ message: "Email is required" });
+  const email = typeof req.body?.email === "string" ? req.body.email.trim() : "";
+  if (email.length > 254 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+    return res.status(400).json({ message: "Enter a valid email address." });
+  }
 
   const otp = generateOtp();
-  otpStore[email] = otp;
+  const senderEmail = process.env.RESEND_FROM_EMAIL || "onboarding@resend.dev";
 
   try {
-    await resend.emails.send({
-      from: "MergeLens AI <onboarding@resend.dev>",
+    const { data, error } = await resend.emails.send({
+      from: `MergeLens AI <${senderEmail}>`,
       to: email,
       subject: "Your MergeLens AI verification code",
       text: `Your MergeLens AI verification code is ${otp}.`,
     });
+    if (error || !data?.id) {
+      console.error("Verification email rejected", error?.name || "missing_message_id", error?.statusCode);
+      const senderRejected = error?.statusCode === 403 &&
+        (senderEmail.endsWith("@resend.dev") || /not verified|verify a domain/i.test(error.message || ""));
+      return res.status(502).json({
+        message: senderRejected
+          ? "Verification email is unavailable for this address. A verified sending domain is required."
+          : "The email provider could not send the verification code. Try again later.",
+      });
+    }
+    otpStore[email] = otp;
     res.status(200).json({ message: "OTP sent successfully" });
   } catch (error) {
-    console.error("Resend API Error:", error);
-    res.status(500).json({ message: "Error sending OTP", error });
+    console.error("Verification email failed", error.name);
+    res.status(502).json({ message: "Could not send the verification code. Try again later." });
   }
 });
 

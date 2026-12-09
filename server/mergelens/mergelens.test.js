@@ -97,3 +97,36 @@ test("rebranded models use the existing MongoDB collections", () => {
       "ripplereports", "rippleembeddings", "rippleusages"],
   );
 });
+
+test("OTP sending reports provider rejection and uses the configured sender", async t => {
+  const { Resend } = require("resend");
+  const provider = Object.getPrototypeOf(new Resend("test-key").emails);
+  const send = t.mock.method(provider, "send", async () => ({
+    data: null, error: { statusCode: 403, name: "validation_error", message: "Sending domain not verified" },
+  }));
+  const oldSender = process.env.RESEND_FROM_EMAIL;
+  process.env.RESEND_FROM_EMAIL = "verification@example.com";
+  const app = require("../app");
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    await new Promise(resolve => server.once("listening", resolve));
+    const origin = "http://127.0.0.1:" + server.address().port;
+    const sendOtp = () => fetch(origin + "/api/auth/sendotp", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ email: " new-user@example.net " }),
+    });
+    const rejected = await sendOtp();
+    assert.equal(rejected.status, 502);
+    assert.match((await rejected.json()).message, /verified sending domain/);
+    assert.equal(send.mock.calls[0].arguments[0].from, "MergeLens AI <verification@example.com>");
+    assert.equal(send.mock.calls[0].arguments[0].to, "new-user@example.net");
+    send.mock.mockImplementation(async () => ({ data: { id: "message-id" }, error: null }));
+    const accepted = await sendOtp();
+    assert.equal(accepted.status, 200);
+    assert.equal((await accepted.json()).message, "OTP sent successfully");
+  } finally {
+    if (oldSender === undefined) delete process.env.RESEND_FROM_EMAIL;
+    else process.env.RESEND_FROM_EMAIL = oldSender;
+    await new Promise(resolve => server.close(resolve));
+  }
+});
