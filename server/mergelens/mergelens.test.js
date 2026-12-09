@@ -467,3 +467,60 @@ test("consumer PR checks a changed call against connected providers", () => {
   assert.deepEqual(changedCalls(after.consumers, before.consumers).map(call => call.route), ["/api/users"]);
   assert.deepEqual(changedCalls(after.consumers, [after.consumers[1]]), []);
 });
+
+test("matches an API call with a configured base URL and literal path", () => {
+  const parsed = parse("auth.ts", 'axios.post(`${API_BASE_URL}/api/auth/login`, credentials);');
+  assert.ok(matches({ method: "post", route: "/api/auth/login" }, parsed.consumers[0]));
+});
+
+test("resolves an imported API base plus an auth prefix and a dynamic project ID", () => {
+  const source = [
+    'import { API_URL } from "../config";',
+    'const backendURL = `${API_URL}/auth`;',
+    'fetch(`${backendURL}/login/`, { method: "POST" });',
+    'fetch(`${API_URL}/projects/${projectId}/`);',
+  ].join("\n");
+  const [login, project] = parse("frontend/LoginPage.tsx", source).consumers;
+  assert.equal(login.route, "/auth/login/");
+  assert.equal(login.unresolvedBase, true);
+  assert.ok(matches({ method: "post", route: "/api/auth/login" }, login));
+  assert.ok(matches({ method: "get", route: "/api/projects/<int:id>" }, project));
+  assert.equal(matches({ method: "get", route: "/api/projects/123" }, project), false);
+});
+
+test("AI sends exact report-wide counts and accepts a detailed explanation", async t => {
+  const { Usage, Cache } = require("./models");
+  const { explain } = require("./gemini");
+  const oldKey = process.env.GEMINI_API_KEY;
+  const oldCap = process.env.GEMINI_DAILY_GENERATION_LIMIT;
+  process.env.GEMINI_API_KEY = "fixture-key";
+  process.env.GEMINI_DAILY_GENERATION_LIMIT = "30";
+  t.after(() => {
+    if (oldKey === undefined) delete process.env.GEMINI_API_KEY;
+    else process.env.GEMINI_API_KEY = oldKey;
+    if (oldCap === undefined) delete process.env.GEMINI_DAILY_GENERATION_LIMIT;
+    else process.env.GEMINI_DAILY_GENERATION_LIMIT = oldCap;
+  });
+  t.mock.method(Usage, "updateOne", async () => ({ modifiedCount: 1 }));
+  t.mock.method(Cache, "findOne", () => ({ lean: async () => ({ vector: [] }) }));
+  t.mock.method(Cache, "aggregate", async () => []);
+  let evidence;
+  const summary = "Compatibility impact. ".repeat(110).trim();
+  t.mock.method(global, "fetch", async (_url, options) => {
+    evidence = JSON.parse(JSON.parse(options.body).contents[0].parts[0].text);
+    return { ok: true, json: async () => ({ candidates: [{ content: { parts: [
+      { text: JSON.stringify({ summary, suggestions: ["Keep old routes until client migration."] }) },
+    ] } }] }) };
+  });
+  const findings = Array.from({ length: 68 }, () => ({
+    type: "endpoint removed", fields: [], method: "post", severity: "high", affected: [], manual: ["private/frontend"],
+  }));
+  const result = await explain({ _id: "fixture", shareWithGemini: true }, findings);
+  assert.equal(result.status, "complete");
+  assert.equal(result.version, 3);
+  assert.equal(result.summary, summary);
+  assert.equal(evidence.counts.totalFindings, 68);
+  assert.equal(evidence.counts.byType["endpoint removed"], 68);
+  assert.equal(evidence.counts.findingsWithLinkedConsumers, 68);
+  assert.ok(!JSON.stringify(evidence).includes("private/frontend"));
+});

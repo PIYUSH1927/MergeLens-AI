@@ -66,7 +66,7 @@ async function index(workspace, repository, token) {
   let embeddingWarning = "";
   for (const file of files) {
     const old = previous.get(file.path);
-    const ast = old?.hash === file.sha && old.propertyReads && (!pythonPath(file.path) || old.djangoVersion === 2) ? old : {
+    const ast = old?.hash === file.sha && old.propertyReads && (!/\.(?:[cm]?[jt]s|[jt]sx)$/i.test(file.path) || old.contractVersion === 3) && (!pythonPath(file.path) || old.djangoVersion === 2) ? old : {
       ...parse(file.path, (await read(token, base, file.path, commit.sha)) ?? ""), hash: file.sha,
     };
     incomplete ||= ast.syntaxIncomplete;
@@ -199,7 +199,7 @@ async function analyze(workspace, repository, token, number) {
     });
     const supported = change.type === "endpoint removed" || affected.some(usage => usage.relatedFields.length);
     const manual = workspace.links.filter(link => link.producer === repository.fullName).map(link => link.consumer);
-    return { ...change, affected, manual, severity: affected.length && change.type === "endpoint removed" ? "high" : "medium",
+    return { ...change, affected, manual, severity: change.type === "endpoint removed" ? "high" : "medium",
       confidence: affected.length && supported ? "likely" : "uncertain" };
   });
   if (newCalls.length) {
@@ -215,7 +215,7 @@ async function analyze(workspace, repository, token, number) {
     head: pull.head.sha, base: comparisonBase };
   const previous = await Report.findOne(filter).lean();
   const ai = workspace.shareWithGemini && previous && JSON.stringify(previous.findings) === JSON.stringify(findings) &&
-    previous.ai.status === "complete" ? previous.ai : await explain(workspace, findings);
+    previous.ai?.status === "complete" && previous.ai.version === 3 ? previous.ai : await explain(workspace, findings);
   const unindexed = await Repository.countDocuments({ workspace: workspace._id, status: { $ne: "ready" } });
   const warning = [comparisonWarning,
     relevant.length > 60 || pull.changed_files > files.length ? "Analysis is partial because the pull request exceeds the file limit." : "",

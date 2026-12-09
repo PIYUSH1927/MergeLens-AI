@@ -5,6 +5,7 @@ import { authBase, githubLogin, listGitHubBranches, listGitHubRepositories, requ
 import "./workspace.css";
 import DependencyGraph from "./DependencyGraph";
 import ScrollPicker from "./ScrollPicker";
+import AnalysisReport from "./AnalysisReport";
 import PullRequestPicker from "./PullRequestPicker";
 
 const count = n => String(n).padStart(2, "0");
@@ -247,39 +248,23 @@ export default function Workspace({ onSignOut }) {
               <h2>Analysis reports</h2>
             {analyzing && <p className="mergelens-pr-loading" role="status"><LoaderCircle size={17} className="mergelens-spinner" aria-hidden="true" /> Analyzing pull requests...</p>}
               {!reports.length && <p>Analyze a pull request to see evidence and affected consumers.</p>}
-              <ul>{reports.map(report => <li key={report._id}><GitPullRequest size={18} /><div>
-                <strong>{report.title}</strong><small>{report.repositoryName} #{report.pr}</small></div>
-                <span className="mergelens-status">{report.findings.length} findings</span>
-                <button onClick={() => setActiveReport(report._id)}>View report</button></li>)}</ul>
-              {detail && <div className="mergelens-report"><h3>{detail.title}</h3>
-                <p>{[detail.author, detail.headBranch && detail.headBranch + " → " + detail.baseBranch,
-                  detail.head.slice(0, 8), new Date(detail.updatedAt).toLocaleString()].filter(Boolean).join(" · ")}</p>
-                {detail.url && <a href={detail.url} target="_blank" rel="noreferrer">Open pull request on GitHub</a>}
-                {detail.warning && <p>{detail.warning}</p>}
-                {!detail.findings.length && <p>No supported changes were detected in the files analyzed.</p>}
-                {detail.findings.map((finding, index) => <article key={index}>
-                  <h4>{finding.method.toUpperCase()} {finding.route} · {finding.type}</h4>
-                  <p>{finding.severity} severity · {finding.confidence} confidence</p>
-                  <a href={`https://github.com/${finding.direction === "consumer" ? detail.headRepositoryName || detail.repositoryName : detail.repositoryName}/blob/${finding.direction === "consumer" ? detail.head : detail.base}/${finding.path.split("/").map(encodeURIComponent).join("/")}#L${finding.line}`} target="_blank" rel="noreferrer">{finding.path}:{finding.line}</a>
-                  {finding.direction === "consumer" && <>
-                    <p>{finding.verification === "no providers connected" ? "Connect and index a provider repository to verify this call." :
-                      finding.verification === "provider coverage incomplete" ? "Provider index coverage is incomplete. This call could not be verified." :
-                        "No matching route and method found in the checked provider indexes."}</p>
-                    {finding.providerChecks?.map(provider => <p key={provider.name}>
-                      {provider.name}
-                      {provider.methods.length > 0 && " ? Indexed methods for this route: " + provider.methods.map(method => method.toUpperCase()).join(", ")}
-                      {!provider.complete && " ? Limited index coverage"}
-                    </p>)}
+              <ul>{reports.map(report => {
+                const isOpen = detail?._id === report._id;
+                return <li key={report._id} className={isOpen ? "mergelens-report-selected" : undefined}><GitPullRequest size={18} /><div>
+                <strong>{report.title}</strong><small>{report.repositoryName} #{report.pr}</small>
+                  {isOpen && <>
+                    <small>{[report.author, report.headBranch && report.headBranch + " → " + report.baseBranch,
+                    report.head.slice(0, 8), new Date(report.updatedAt).toLocaleString()].filter(Boolean).join(" · ")}</small>
+                    {report.url && <a href={report.url} target="_blank" rel="noreferrer">Open pull request on GitHub</a>}
                   </>}
-                  {finding.fields.length > 0 && <p>Fields removed: {finding.fields.join(", ")}</p>}
-                  {finding.manual?.length > 0 && <p>Manually linked repositories: {finding.manual.join(", ")}</p>}
-                  {finding.affected.map((item, i) => <p key={i}>{item.consumer} · {item.path}:{item.line}{item.relatedFields?.length > 0 && " · Matching field reads: " + item.relatedFields.map(field => field.name + " (line " + field.line + ")").join(", ")}</p>)}
-                </article>)}
-                <p>AI analysis: {detail.ai?.status || "unavailable"}</p>
-                {detail.ai?.summary && <p>{detail.ai.summary}</p>}
-                {detail.ai?.suggestions?.map((suggestion, index) => <p key={index}>{suggestion}</p>)}
-                <button onClick={() => setActiveReport("")}>Close report</button>
-              </div>}
+                </div>
+                <span className="mergelens-status">{report.findings.length} findings</span>
+                <button aria-expanded={isOpen} aria-controls={isOpen ? "mergelens-report-detail" : undefined}
+                  onClick={() => setActiveReport(current => current === report._id ? "" : report._id)}>
+                  {isOpen ? "Close report" : "View report"}
+                </button></li>;
+              })}</ul>
+              {detail && <AnalysisReport report={detail} onClose={() => setActiveReport("")} />}
             </section>}
             {jobs.length > 0 && <section className="mergelens-card"><h2>Recent jobs</h2><ul>
               {jobs.slice(0, 8).map(job => <li key={job._id}><span>{job.type === "index" ? "Repository indexing" : `PR #${job.pr} analysis`}</span>

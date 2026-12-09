@@ -33,6 +33,7 @@
 .mergelens-card h2,.mergelens-empty h2 {font-size:17px;margin-bottom:9px}
 .mergelens-card ul {list-style:none}
 .mergelens-card li {display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-top:1px solid var(--border);padding:12px 0}
+.mergelens-card li.mergelens-report-selected {background:rgba(143,227,194,.09);box-shadow:inset 3px 0 var(--accent);padding-inline:12px}
 .mergelens-card li > div {flex:1;min-width:140px;overflow-wrap:anywhere}
 .mergelens-card small {display:block}
 .mergelens-card a {display:inline-flex;align-items:center;gap:8px;color:var(--accent);margin-top:12px}
@@ -94,3 +95,29 @@
 @media (prefers-reduced-motion: reduce) { .mergelens-spinner { animation: none; } }
 .mergelens-setting-description { color: var(--muted); margin-top: -8px; }
 .mergelens-pr-loading { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+
+.mergelens-analysis {margin-top:24px;border:1px solid var(--border);border-radius:14px;background:var(--bg);padding:clamp(12px,2vw,24px);display:grid;gap:16px;overflow-wrap:anywhere}
+.mergelens-analysis-summary,.mergelens-analysis-ai,.mergelens-finding-group {border:1px solid var(--border);border-radius:10px;background:var(--surface);padding:16px}
+.mergelens-analysis .danger {--finding-color:#ffaaa6;--finding-bg:#382427}
+.mergelens-analysis .warning {--finding-color:#ffd08a;--finding-bg:#352b20}
+.mergelens-analysis .info {--finding-color:#a6d4ff;--finding-bg:#223244}
+.mergelens-analysis .neutral {--finding-color:var(--text);--finding-bg:var(--surface)}
+.mergelens-analysis-summary {border-inline-start:4px solid var(--finding-color);background:var(--finding-bg)}
+.mergelens-analysis h3,.mergelens-analysis h4 {display:flex;align-items:center;gap:8px;margin:0 0 10px}
+.mergelens-analysis h5 {margin:12px 0 6px;font-size:inherit}
+.mergelens-analysis p {margin:7px 0}
+.mergelens-analysis-summary h3,.mergelens-finding-group h4 {color:var(--finding-color)}
+.mergelens-analysis-counts {display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.mergelens-analysis-counts span,.mergelens-finding-group h4 span {border:1px solid currentColor;border-radius:20px;padding:3px 9px;color:var(--finding-color);background:var(--finding-bg);font-size:.86rem}
+.mergelens-analysis .mergelens-analysis-warning {color:#ffd08a}
+.mergelens-analysis .mergelens-analysis-ai ul {padding-inline-start:22px;list-style:disc}
+.mergelens-analysis .mergelens-analysis-ai li {display:list-item;border:0;padding:3px 0}
+.mergelens-finding {border-top:1px solid var(--border)}
+.mergelens-finding summary {cursor:pointer;padding:10px 0;line-height:1.8}
+.mergelens-finding summary code {margin-inline:8px}
+.mergelens-finding summary small {display:inline;margin-inline-start:6px}
+.mergelens-method {display:inline-block;padding:0 6px;border-radius:4px;background:var(--finding-bg);color:var(--finding-color);font-size:.82rem;font-weight:700}
+.mergelens-finding-body {padding:0 0 12px 12px;border-inline-start:2px solid var(--border);margin-bottom:8px}
+.mergelens-analysis > button {justify-self:start}
+
+.mergelens-ai-summary {white-space:pre-line}

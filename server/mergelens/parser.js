@@ -9,6 +9,58 @@ const contractPath = /\.(?:[cm]?[jt]s|[jt]sx|py|java|kt|groovy|cs|dart|rb|php)$/
 const ignored = /(?:^|\/)(?:node_modules|dist|build|coverage|vendor|venv|__pycache__|target|\.[^/]+)(?:\/|$)|(?:\.min|\.generated)\./i;
 const methods = new Set(["get", "post", "put", "patch", "delete"]);
 
+const baseName = /(?:api|base|backend|server|endpoint).*(?:url|uri|base|host|origin)|^(?:base|apiUrl)$/i;
+
+function routeReader(file) {
+  const scopes = new Map();
+  const scopeOf = node => {
+    while (node && !ts.isSourceFile(node) && !ts.isBlock(node) &&
+      !ts.isFunctionLike(node) && !ts.isModuleBlock(node)) node = node.parent;
+    return node;
+  };
+  function collect(node) {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name)) {
+      const scope = scopeOf(node.parent);
+      if (!scopes.has(scope)) scopes.set(scope, new Map());
+      scopes.get(scope).set(node.name.text, node.parent.flags & ts.NodeFlags.Const ? node.initializer : null);
+    } else if (ts.isParameter(node) && ts.isIdentifier(node.name)) {
+      const scope = scopeOf(node.parent);
+      if (!scopes.has(scope)) scopes.set(scope, new Map());
+      scopes.get(scope).set(node.name.text, null);
+    }
+    ts.forEachChild(node, collect);
+  }
+  collect(file);
+
+  function read(node, depth = 0, acceptBase = false) {
+    if (!node || depth > 12) return;
+    if (ts.isStringLiteralLike(node)) return { text: node.text };
+    if (ts.isIdentifier(node)) {
+      for (let scope = scopeOf(node); scope; scope = scopeOf(scope.parent)) {
+        const bindings = scopes.get(scope);
+        if (bindings?.has(node.text)) return read(bindings.get(node.text), depth + 1, acceptBase);
+      }
+    }
+    if (ts.isTemplateExpression(node)) {
+      let text = node.head.text;
+      let unresolvedBase = false;
+      for (const { expression, literal } of node.templateSpans) {
+        const value = read(expression, depth + 1, !text && literal.text.startsWith("/"));
+        if (value) {
+          text += value.text;
+          unresolvedBase ||= Boolean(value.unresolvedBase);
+        } else if (text.endsWith("/") && (!literal.text || /^[/?#]/.test(literal.text))) {
+          text += "{value}";
+        } else return;
+        text += literal.text;
+      }
+      return { text, unresolvedBase };
+    }
+    if (acceptBase && baseName.test(node.getText(file))) return { text: "", unresolvedBase: true };
+  }
+  return read;
+}
+
 function parse(path, source) {
   if (!jsPath.test(path)) return parseAdditional(path, source);
   const parser = new Parser();
@@ -17,6 +69,7 @@ function parse(path, source) {
   const bufferSize = Math.max(32 * 1024, source.length + 1);
   const syntaxIncomplete = parser.parse(source, null, { bufferSize }).rootNode.hasError;
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+  const readRoute = routeReader(file);
   const endpoints = [];
   const consumers = [];
   const symbols = [];
@@ -40,10 +93,11 @@ function parse(path, source) {
       const { expression: callee, arguments: args } = node;
       const first = args[0];
       const method = ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
-      if (first && ts.isStringLiteralLike(first)) {
-        const route = first.text.replace(/^https?:\/\/[^/]+/i, "").split("?")[0];
+      const target = readRoute(first);
+      if (target !== undefined) {
+        const route = target.text.replace(/^https?:\/\/[^/]+/i, "").split("?")[0];
         const handler = args[args.length - 1];
-        if (methods.has(method) && ["app", "router", "server"].includes(callee.expression.getText(file)) &&
+        if (ts.isStringLiteralLike(first) && methods.has(method) && ["app", "router", "server"].includes(callee.expression.getText(file)) &&
             (ts.isArrowFunction(handler) || ts.isFunctionExpression(handler))) {
           const fields = new Set();
           function collect(child) {
@@ -65,7 +119,7 @@ function parse(path, source) {
           const fetchMethod = options && ts.isObjectLiteralExpression(options) &&
             options.properties.find(property => ts.isPropertyAssignment(property) &&
               property.name.getText(file) === "method" && ts.isStringLiteralLike(property.initializer));
-          consumers.push({ route, method: method || (fetchMethod ? fetchMethod.initializer.text.toLowerCase() : "get"), path, line });
+          consumers.push({ route, method: method || (fetchMethod ? fetchMethod.initializer.text.toLowerCase() : "get"), path, line, ...(target.unresolvedBase ? { unresolvedBase: true } : {}) });
         }
       }
     }
@@ -73,7 +127,7 @@ function parse(path, source) {
   }
   visit(file);
   return { endpoints, consumers, symbols: symbols.slice(0, 1000), imports, exports,
-    propertyReads: [...propertyReads].map(([name, line]) => ({ name, line })), syntaxIncomplete };
+    propertyReads: [...propertyReads].map(([name, line]) => ({ name, line })), syntaxIncomplete, contractVersion: 3 };
 }
 
 const normalize = route => route.replace(/\/+$/, "").replace(/\/:[^/]+/g, "/:");
@@ -82,7 +136,10 @@ const matches = (endpoint, consumer) => {
   const producer = normalize(endpoint.route).split("/").map(part =>
     /^(?:\{[^{}]+\}|<[^<>]+>)$/.test(part) ? ":" : part);
   const target = normalize(consumer.route).split("/");
-  return producer.length === target.length && producer.every((part, index) => part === ":" || part === target[index]);
+  const samePath = parts => producer.length === parts.length && producer.every((part, index) =>
+    part === ":" || part === parts[index]);
+  return samePath(target) || Boolean(consumer.unresolvedBase && producer[1] === "api" &&
+    target[1] !== "api" && samePath(["", "api", ...target.slice(1)]));
 };
 
 function changes(before, after) {
