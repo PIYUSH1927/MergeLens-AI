@@ -1,4 +1,4 @@
-﻿import { apiBase, githubLogin, listGitHubBranches, listGitHubRepositories, request } from "./mergelens/api";
+import { apiBase, githubLogin, listGitHubBranches, listGitHubRepositories, request } from "./mergelens/api";
 
 test("sends workspace requests to Render with the current session token", async () => {
   expect(apiBase).toBe("https://sooru-ai.onrender.com");

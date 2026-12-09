@@ -1,4 +1,4 @@
-﻿import React, { useEffect, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { Check, CreditCard } from "lucide-react";
 import { authBase, request } from "../mergelens/api";
 import "./Pricing.css";

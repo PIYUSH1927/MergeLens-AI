@@ -1,4 +1,4 @@
-﻿export const authBase = "https://sooru-ai.onrender.com";
+export const authBase = "https://sooru-ai.onrender.com";
 
 export const apiBase = authBase;
 

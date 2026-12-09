@@ -1,4 +1,4 @@
-﻿import React, { useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import { Check, ChevronDown } from "lucide-react";
 
 export default function ScrollPicker({ label, options, value, onChange, placeholder }) {

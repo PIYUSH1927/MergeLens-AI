@@ -1,4 +1,4 @@
-﻿import React, { useCallback, useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowRight, GitBranch, GitPullRequest, Github, Layers, LoaderCircle, LogOut, Network, Plus, Radar, RefreshCw } from "lucide-react";
 import { Link } from "react-router-dom";
 import { authBase, githubLogin, listGitHubBranches, listGitHubRepositories, request } from "./api";
