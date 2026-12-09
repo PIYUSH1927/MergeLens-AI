@@ -80,7 +80,6 @@ function startPlanExpiry() {
     { currentPlan: "Free Plan (₹0/month)", planExpiry: null }).catch(error => {
     console.error("Plan expiry failed", error.name);
   });
-  expire();
   setInterval(expire, 24 * 60 * 60 * 1000).unref();
 }
 

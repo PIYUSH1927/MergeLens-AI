@@ -10,7 +10,9 @@ const methods = new Set(["get", "post", "put", "patch", "delete"]);
 function parse(path, source) {
   const parser = new Parser();
   parser.setLanguage(/\.tsx$/i.test(path) ? grammars.tsx : /\.[cm]?ts$/i.test(path) ? grammars.typescript : javascript);
-  const syntaxIncomplete = parser.parse(source).rootNode.hasError;
+  // The native parser defaults to a 32 KB input buffer. Size it for the accepted snapshot.
+  const bufferSize = Math.max(32 * 1024, source.length + 1);
+  const syntaxIncomplete = parser.parse(source, null, { bufferSize }).rootNode.hasError;
   const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
   const endpoints = [];
   const consumers = [];

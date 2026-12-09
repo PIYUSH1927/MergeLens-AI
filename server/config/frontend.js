@@ -1,4 +1,4 @@
-﻿const defaultOrigin = "https://www.docufyai.in";
+﻿const defaultOrigin = "http://localhost:3000";
 
 function frontendOrigin(value = process.env.FRONTEND_URL) {
   if (!value) return defaultOrigin;

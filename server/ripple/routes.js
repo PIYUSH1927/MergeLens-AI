@@ -24,6 +24,12 @@ router.get("/repositories", handle(async (req, res) => {
     id: repo.id, name: repo.full_name, branch: repo.default_branch, private: repo.private,
   })));
 }));
+router.get("/repositories/branches", handle(async (req, res) => {
+  const repository = fullName.parse(req.query.repository);
+  if (!req.user.accessToken) return res.status(400).json({ error: "Connect GitHub first" });
+  const branches = await pages(req.user.accessToken, repoPath(repository) + "/branches", Infinity);
+  res.json(branches.map(branch => branch.name));
+}));
 router.get("/workspaces", handle(async (req, res) => {
   res.json(await Workspace.find({ owner: req.user._id }).sort("name").lean());
 }));

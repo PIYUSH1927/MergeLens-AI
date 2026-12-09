@@ -40,10 +40,50 @@ test("HTTP entrypoints deny anonymous access and invalid webhook signatures", as
     const origin = "http://127.0.0.1:" + server.address().port;
     assert.equal((await fetch(origin + "/api/ping")).status, 200);
     assert.equal((await fetch(origin + "/api/ripple/workspaces")).status, 401);
+    assert.equal((await fetch(origin + "/api/user/123")).status, 401);
+    assert.equal((await fetch(origin + "/create-order", { method: "POST" })).status, 401);
+    const login = await fetch(origin + "/api/auth/github", { redirect: "manual" });
+    assert.equal(login.status, 302);
+    assert.equal(new URL(login.headers.get("location")).searchParams.get("redirect_uri"),
+      "https://sooru-ai.onrender.com/api/auth/github/callback");
     assert.equal((await fetch(origin + "/api/webhooks/github", {
       method: "POST", body: "{}", headers: { "Content-Type": "application/json", "X-Hub-Signature-256": "bad" },
     })).status, 401);
   } finally {
     await new Promise(resolve => server.close(resolve));
   }
+});
+
+test("accepts an explicitly configured frontend origin and rejects redirect paths", () => {
+  const { frontendOrigin } = require("../config/frontend");
+  assert.equal(frontendOrigin(""), "http://localhost:3000");
+  assert.equal(frontendOrigin("https://ripple.example/"), "https://ripple.example");
+  assert.equal(frontendOrigin("http://localhost:3000"), "http://localhost:3000");
+  assert.throws(() => frontendOrigin("https://ripple.example/redirect"));
+  assert.throws(() => frontendOrigin("http://ripple.example"));
+});
+
+test("indexes a source file close to the snapshot size limit", () => {
+  const comment = "// " + "x".repeat(145000);
+  const source = comment + '\napp.get("/api/health", (req, res) => res.json({ status: "ok" }));';
+  assert.ok(Buffer.byteLength(source, "utf8") < 150000);
+  const ast = parse("routes.ts", source);
+  assert.equal(ast.syntaxIncomplete, false);
+  assert.equal(ast.endpoints[0].route, "/api/health");
+  assert.equal(ast.endpoints[0].line, 2);
+});
+
+test("branch discovery reads multiple pages using the supplied GitHub token", async t => {
+  const { pages } = require("./github");
+  const request = t.mock.method(global, "fetch", async url => {
+    const second = new URL(url).searchParams.get("page") === "2";
+    const branches = second ? [{ name: "release/next" }] :
+      Array.from({ length: 100 }, (_, index) => ({ name: "branch-" + index }));
+    return new Response(JSON.stringify(branches));
+  });
+  const branches = await pages("test-github-token", "/repos/org/project/branches", Infinity);
+  assert.equal(branches.length, 101);
+  assert.equal(branches.at(-1).name, "release/next");
+  assert.equal(request.mock.callCount(), 2);
+  assert.equal(request.mock.calls[0].arguments[1].headers.Authorization, "Bearer test-github-token");
 });
