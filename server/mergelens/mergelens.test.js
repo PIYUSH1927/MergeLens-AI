@@ -395,7 +395,7 @@ test("resolves Django URL includes, DRF routers, API views and serializer field 
   const files = {
     "project/urls.py": 'urlpatterns = [path("api/", include("accounts.urls"))]',
     "accounts/urls.py": [
-      "from .views import UserViewSet, health, Profile",
+      "from .views import (\n    UserViewSet, # users\n    health,\n    Profile,\n)",
       "router = DefaultRouter()",
       'router.register("users", UserViewSet)',
       'urlpatterns = [path("", include(router.urls)), path("health/", health), path("profile/", Profile.as_view())]',
@@ -425,6 +425,8 @@ test("resolves Django URL includes, DRF routers, API views and serializer field 
     ["/api/health", "post"], ["/api/profile", "get"],
   ]);
   assert.deepEqual(before[0].fields, ["id", "name"]);
+  const withoutProfile = build({ ...files, "accounts/urls.py": files["accounts/urls.py"].replace(', path("profile/", Profile.as_view())', "") });
+  assert.ok(changes({ endpoints: before }, { endpoints: withoutProfile }).some(item => item.type === "endpoint removed" && item.route === "/api/profile"));
   const after = build({ ...files, "accounts/serializers.py": files["accounts/serializers.py"].replace('"name", ', "") });
   const [change] = changes({ endpoints: before }, { endpoints: after });
   assert.deepEqual(change.fields, ["name"]);

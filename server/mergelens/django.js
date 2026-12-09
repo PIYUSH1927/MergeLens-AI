@@ -17,10 +17,11 @@ function parseDjango(path, source) {
   const lines = source.split(/\r?\n/);
   const topLevel = /^(?:class|def|async def|@|from |import )/;
 
-  for (const match of source.matchAll(/^from\s+([\w.]+)\s+import\s+(\w+(?:\s+as\s+\w+)?(?:[ \t]*,[ \t]*\w+(?:\s+as\s+\w+)?)*)/gm)) {
-    for (const item of match[2].split(",")) {
-      const [name, alias = name] = item.trim().split(/\s+as\s+/);
-      imports[alias] = [match[1], name];
+  for (const match of source.matchAll(/^from[ \t]+([\w.]+)[ \t]+import[ \t]*(?:\(([^)]*)\)|([^\r\n#]+))/gm)) {
+    const names = (match[2] ?? match[3]).replace(/#[^\r\n]*/g, "");
+    for (const item of names.split(",")) {
+      const binding = item.trim().match(/^(\w+)(?:\s+as\s+(\w+))?$/);
+      if (binding) imports[binding[2] || binding[1]] = [match[1], binding[1]];
     }
   }
 

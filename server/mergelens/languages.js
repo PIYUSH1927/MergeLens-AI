@@ -130,7 +130,7 @@ function parseAdditional(path, source) {
   if (["java", "kt", "groovy", "cs"].includes(extension)) parseControllers(lines, endpoint);
   if (["py", "java", "kt", "dart", "rb", "php"].includes(extension)) parseConsumers(lines, extension, consumer);
   return { endpoints, consumers, symbols: [], imports: [], exports: [], propertyReads: [], syntaxIncomplete: false,
-    ...(extension === "py" ? { django: parseDjango(path, source) } : {}) };
+    ...(extension === "py" ? { django: parseDjango(path, source), djangoVersion: 2 } : {}) };
 }
 
 module.exports = { parseAdditional, sourcePath };

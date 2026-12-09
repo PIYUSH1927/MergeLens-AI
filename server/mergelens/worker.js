@@ -66,7 +66,7 @@ async function index(workspace, repository, token) {
   let embeddingWarning = "";
   for (const file of files) {
     const old = previous.get(file.path);
-    const ast = old?.hash === file.sha && old.propertyReads && (!pythonPath(file.path) || Object.hasOwn(old, "django")) ? old : {
+    const ast = old?.hash === file.sha && old.propertyReads && (!pythonPath(file.path) || old.djangoVersion === 2) ? old : {
       ...parse(file.path, (await read(token, base, file.path, commit.sha)) ?? ""), hash: file.sha,
     };
     incomplete ||= ast.syntaxIncomplete;
@@ -106,11 +106,11 @@ async function djangoBaseSnapshot(workspace, repository, token, base, sha) {
   const tree = await github(token, base + "/git/trees/" + encodeURIComponent(commit.commit.tree.sha) + "?recursive=1");
   const files = tree.tree.filter(file => file.type === "blob" && file.mode !== "120000" && pythonPath(file.path));
   const cached = new Map((await Document.find({ workspace: workspace._id, repository: repository._id, path: /\.py$/i })
-    .select("path ast.hash ast.django").lean()).map(file => [file.path, file.ast]));
+    .select("path ast.hash ast.django ast.djangoVersion").lean()).map(file => [file.path, file.ast]));
   const snapshot = new Map();
   const missing = files.filter(file => {
     const ast = cached.get(file.path);
-    if (!ast || ast.hash !== file.sha || !Object.hasOwn(ast, "django")) return true;
+    if (!ast || ast.hash !== file.sha || ast.djangoVersion !== 2) return true;
     snapshot.set(file.path, ast.django);
     return false;
   });

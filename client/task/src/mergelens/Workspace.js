@@ -109,6 +109,7 @@ export default function Workspace({ onSignOut }) {
   const edges = data?.edges || [];
   const reports = data?.reports || [];
   const jobs = data?.jobs || [];
+  const analyzing = jobs.some(job => job.type === "analysis" && ["queued", "running"].includes(job.status));
   const links = data?.workspace.links || [];
   const findings = reports.reduce((total, report) => total + report.findings.length, 0);
   const detail = reports.find(report => report._id === activeReport);
@@ -244,6 +245,7 @@ export default function Workspace({ onSignOut }) {
             </section>}
             {["Overview", "Pull requests"].includes(panel) && <section className="mergelens-card">
               <h2>Analysis reports</h2>
+            {analyzing && <p className="mergelens-pr-loading" role="status"><LoaderCircle size={17} className="mergelens-spinner" aria-hidden="true" /> Analyzing pull requests...</p>}
               {!reports.length && <p>Analyze a pull request to see evidence and affected consumers.</p>}
               <ul>{reports.map(report => <li key={report._id}><GitPullRequest size={18} /><div>
                 <strong>{report.title}</strong><small>{report.repositoryName} #{report.pr}</small></div>
@@ -254,6 +256,7 @@ export default function Workspace({ onSignOut }) {
                   detail.head.slice(0, 8), new Date(detail.updatedAt).toLocaleString()].filter(Boolean).join(" · ")}</p>
                 {detail.url && <a href={detail.url} target="_blank" rel="noreferrer">Open pull request on GitHub</a>}
                 {detail.warning && <p>{detail.warning}</p>}
+                {!detail.findings.length && <p>No supported changes were detected in the files analyzed.</p>}
                 {detail.findings.map((finding, index) => <article key={index}>
                   <h4>{finding.method.toUpperCase()} {finding.route} · {finding.type}</h4>
                   <p>{finding.severity} severity · {finding.confidence} confidence</p>
@@ -352,8 +355,8 @@ export default function Workspace({ onSignOut }) {
         </>}
         <div className="mergelens-dialog-actions"><button type="button" onClick={() => { setMode(""); setError(""); }}>Cancel</button>
           <button className="primary" disabled={busy || (mode === "connect" && !branch) || (mode === "analyze" && !analysisPull)}>
-            {busy && mode === "connect" && <LoaderCircle size={17} className="mergelens-spinner" aria-hidden="true" />}
-            {busy ? (mode === "connect" ? "Connecting\u2026" : "Working\u2026") : mode === "analyze" ? "Analyze PR" : "Save"}
+            {busy && ["connect", "analyze"].includes(mode) && <LoaderCircle size={17} className="mergelens-spinner" aria-hidden="true" />}
+            {busy ? (mode === "connect" ? "Connecting\u2026" : mode === "analyze" ? "Starting analysis\u2026" : "Working\u2026") : mode === "analyze" ? "Analyze PR" : "Save"}
           </button></div>
       </form></div>}
     </div>
