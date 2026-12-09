@@ -524,3 +524,17 @@ test("AI sends exact report-wide counts and accepts a detailed explanation", asy
   assert.equal(evidence.counts.findingsWithLinkedConsumers, 68);
   assert.ok(!JSON.stringify(evidence).includes("private/frontend"));
 });
+
+test("AI can suggest only an indexed helper with a matching path and compatible method", async () => {
+  const { assist } = require("./assistedMatching");
+  const ast = parse("src/client.ts", 'import { postJson } from "./http"; postJson("/api/login"); postJson("/other"); postJson("/api/login", { method: "GET" });');
+  const finding = { type: "endpoint removed", route: "/api/login", method: "post", affected: [] };
+  const status = await assist([finding], [{ name: "private/client", candidates: ast.callCandidates }], async evidence => {
+    assert.deepEqual(evidence, [{ id: 0, expectedMethod: "post", explicitMethod: null, helper: "postJson" }]);
+    return [0, 0, 99];
+  });
+  assert.equal(status, "reviewed");
+  assert.equal(finding.suggestedCalls.length, 1);
+  assert.equal(finding.suggestedCalls[0].path, "src/client.ts");
+  assert.equal(finding.affected.length, 0);
+});

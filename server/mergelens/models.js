@@ -31,7 +31,7 @@ const Report = model("MergeLensReport", {
   workspace: Schema.Types.ObjectId, repository: Schema.Types.ObjectId,
   repositoryName: String, headRepositoryName: String, pr: Number, title: String, head: String, base: String,
   author: String, baseBranch: String, headBranch: String, url: String, changedFiles: Number,
-  findings: [Schema.Types.Mixed], ai: Schema.Types.Mixed, warning: String,
+  findings: [Schema.Types.Mixed], ai: Schema.Types.Mixed, warning: String, assistedMatching: String,
 }, [[{ workspace: 1, createdAt: -1 }, {}], [{ workspace: 1, repository: 1, pr: 1, head: 1, base: 1 }, { unique: true }]]);
 const Document = model("MergeLensDocument", {
   workspace: Schema.Types.ObjectId, repository: Schema.Types.ObjectId,

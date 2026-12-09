@@ -72,6 +72,16 @@ function parse(path, source) {
   const readRoute = routeReader(file);
   const endpoints = [];
   const consumers = [];
+  const callCandidates = [];
+  const localHelpers = new Map();
+  for (const statement of file.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteralLike(statement.moduleSpecifier) || !statement.moduleSpecifier.text.startsWith(".")) continue;
+    const bindings = statement.importClause?.namedBindings;
+    for (const binding of bindings && ts.isNamedImports(bindings) ? bindings.elements : []) {
+      localHelpers.set(binding.name.text, (binding.propertyName || binding.name).text);
+    }
+    if (statement.importClause?.name) localHelpers.set(statement.importClause.name.text, statement.importClause.name.text);
+  }
   const symbols = [];
   const imports = [];
   const exports = [];
@@ -94,6 +104,15 @@ function parse(path, source) {
       const first = args[0];
       const method = ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
       const target = readRoute(first);
+      const helper = ts.isIdentifier(callee) && localHelpers.get(callee.text);
+      if (helper && helper !== "fetch" && target?.text.startsWith("/") && callCandidates.length < 100) {
+        const options = args[1];
+        const option = options && ts.isObjectLiteralExpression(options) && options.properties.find(property =>
+          ts.isPropertyAssignment(property) && property.name.getText(file) === "method");
+        const explicit = option && ts.isStringLiteralLike(option.initializer) ? option.initializer.text.toLowerCase() : null;
+        if (!option || explicit) callCandidates.push({ helper, route: target.text.split(/[?#]/, 1)[0], method: explicit,
+          unresolvedBase: Boolean(target.unresolvedBase), path, line });
+      }
       if (target !== undefined) {
         const route = target.text.replace(/^https?:\/\/[^/]+/i, "").split("?")[0];
         const handler = args[args.length - 1];
@@ -126,8 +145,8 @@ function parse(path, source) {
     ts.forEachChild(node, visit);
   }
   visit(file);
-  return { endpoints, consumers, symbols: symbols.slice(0, 1000), imports, exports,
-    propertyReads: [...propertyReads].map(([name, line]) => ({ name, line })), syntaxIncomplete, contractVersion: 3 };
+  return { endpoints, consumers, callCandidates, symbols: symbols.slice(0, 1000), imports, exports,
+    propertyReads: [...propertyReads].map(([name, line]) => ({ name, line })), syntaxIncomplete, contractVersion: 4 };
 }
 
 const normalize = route => route.replace(/\/+$/, "").replace(/\/:[^/]+/g, "/:");

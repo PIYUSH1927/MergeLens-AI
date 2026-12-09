@@ -1,8 +1,9 @@
 const { github, pages, installationToken, repoPath } = require("./github");
 const { Workspace, Repository, Document, Edge, Job, Report } = require("./models");
 const { sourcePath, contractPath, ignored, parse, matches, changes } = require("./parser");
-const { embed, explain } = require("./gemini");
+const { embed, explain, reviewCallCandidates } = require("./gemini");
 const { djangoEndpoints } = require("./django");
+const { assist } = require("./assistedMatching");
 const { changedCalls, consumerFindings } = require("./consumerImpact");
 const User = require("../models/User");
 const { withPlan, reserveAnalysis } = require("./planLimits");
@@ -66,7 +67,7 @@ async function index(workspace, repository, token) {
   let embeddingWarning = "";
   for (const file of files) {
     const old = previous.get(file.path);
-    const ast = old?.hash === file.sha && old.propertyReads && (!/\.(?:[cm]?[jt]s|[jt]sx)$/i.test(file.path) || old.contractVersion === 3) && (!pythonPath(file.path) || old.djangoVersion === 2) ? old : {
+    const ast = old?.hash === file.sha && old.propertyReads && (!/\.(?:[cm]?[jt]s|[jt]sx)$/i.test(file.path) || old.contractVersion === 4) && (!pythonPath(file.path) || old.djangoVersion === 2) ? old : {
       ...parse(file.path, (await read(token, base, file.path, commit.sha)) ?? ""), hash: file.sha,
     };
     incomplete ||= ast.syntaxIncomplete;
@@ -211,6 +212,21 @@ async function analyze(workspace, repository, token, number) {
       findings.push(...consumerFindings(localCalls, providers, new Set([...inferred, ...manual])));
     }
   }
+  let assistedMatching;
+  if (workspace.shareWithGemini && findings.some(finding => finding.direction !== "consumer")) {
+    const names = [...new Set([...graph.map(edge => edge.consumer),
+      ...workspace.links.filter(link => link.producer === repository.fullName).map(link => link.consumer)])];
+    const consumers = names.length ? await Repository.find({
+      workspace: workspace._id, fullName: { $in: names }, indexedSha: { $exists: true }, status: { $ne: "revoked" },
+    }).select("fullName indexedSha").lean() : [];
+    const snapshots = await Promise.all(consumers.map(async consumer => {
+      const rows = await Document.find({ workspace: workspace._id, repository: consumer._id, sha: consumer.indexedSha })
+        .select("ast.callCandidates").lean();
+      return { name: consumer.fullName, candidates: rows.flatMap(row => (row.ast?.callCandidates || [])
+        .map(candidate => ({ ...candidate, sha: consumer.indexedSha }))) };
+    }));
+    assistedMatching = await assist(findings, snapshots, reviewCallCandidates);
+  }
   const filter = { workspace: workspace._id, repository: repository._id, pr: number,
     head: pull.head.sha, base: comparisonBase };
   const previous = await Report.findOne(filter).lean();
@@ -226,7 +242,7 @@ async function analyze(workspace, repository, token, number) {
   ].filter(Boolean).join(" ");
   if (!await Repository.exists({ _id: repository._id, status: { $ne: "revoked" } })) return;
   await Report.updateOne(filter, {
-    title: pull.title, repositoryName: repository.fullName, headRepositoryName: alias, findings, ai, warning,
+    title: pull.title, repositoryName: repository.fullName, headRepositoryName: alias, findings, ai, warning, assistedMatching: assistedMatching || "",
     author: pull.user?.login, baseBranch: pull.base.ref, headBranch: pull.head.ref,
     url: "https://github.com/" + repository.fullName + "/pull/" + number, changedFiles: pull.changed_files,
   }, { upsert: true });

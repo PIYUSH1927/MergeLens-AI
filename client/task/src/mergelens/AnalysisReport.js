@@ -25,7 +25,7 @@ function Finding({ finding, report }) {
       <span className="mergelens-method">{finding.method.toUpperCase()}</span>
       <code>{finding.route}</code>
       <small>{matched.length ? matched.length + " matched call sites" :
-        consumer ? "Call unverified" : linked.length ? "Linked consumers to verify" : "Consumer usage unverified"}</small>
+        consumer ? "Call unverified" : finding.suggestedCalls?.length ? "AI-suggested call sites" : linked.length ? "Linked consumers to verify" : "Consumer usage unverified"}</small>
     </summary>
     <div className="mergelens-finding-body">
       <p>{removed ? "Calls that still use this endpoint will fail if it is removed." :
@@ -46,6 +46,13 @@ function Finding({ finding, report }) {
         {matched.map((item, index) => <p key={index}>{item.consumer} ? {item.path}:{item.line}
           {item.unresolvedBase && " ? API base inferred"}
           {item.relatedFields?.length > 0 && " ? Field reads: " + item.relatedFields.map(field => field.name + " (line " + field.line + ")").join(", ")}
+        </p>)}
+      </>}
+      {!!finding.suggestedCalls?.length && <><h5>AI-suggested call sites</h5>
+        <p>The path matches indexed code. The helper behavior is inferred.</p>
+        {finding.suggestedCalls.map((call, index) => <p key={index}>{call.consumer}{" "}
+          <a href={sourceLink(call.consumer, call.sha, call.path, call.line)} target="_blank" rel="noreferrer">
+            {call.path}:{call.line}</a>
         </p>)}
       </>}
       {!!linked.length && <><h5>Linked consumers to verify</h5><p>{linked.join(", ")}</p></>}
@@ -70,6 +77,8 @@ export default function AnalysisReport({ report, onClose }) {
       </div>}
       {!!groups.length && <p>{matched.size ? "Indexed call sites matched in " + matched.size + (matched.size === 1 ? " repository." : " repositories.") :
         "No indexed call sites matched. Consumer usage remains unverified."}</p>}
+      {report.findings.some(finding => finding.suggestedCalls?.length) && <p>AI suggested possible call sites. Expand findings to see source links.</p>}
+      {report.assistedMatching === "unavailable" && <p>AI-assisted matching was unavailable. Indexed matches are still shown.</p>}
       {!!linked.length && <p><strong>Manually linked consumers:</strong> {linked.join(", ")}. Check their calls before merging.</p>}
       {report.warning && <p className="mergelens-analysis-warning">{report.warning}</p>}
     </header>
