@@ -268,7 +268,10 @@ export default function Workspace({ onSignOut }) {
             </section>}
             {jobs.length > 0 && <section className="mergelens-card"><h2>Recent jobs</h2><ul>
               {jobs.slice(0, 8).map(job => <li key={job._id}><span>{job.type === "index" ? "Repository indexing" : `PR #${job.pr} analysis`}</span>
-                {job.error && <small>{job.error}</small>}<span className="mergelens-status">{job.status}</span></li>)}
+                {job.error && <small>{job.error}</small>}<span className="mergelens-status">{job.status}</span>
+                {job.createdAt && <time className="mergelens-job-time" dateTime={job.createdAt}>
+                  {new Date(job.createdAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}
+                </time>}</li>)}
             </ul></section>}
           </>}
         </div>
