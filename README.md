@@ -107,7 +107,7 @@ For semantic retrieval, create an Atlas Vector Search index named `ripple_vector
 
 1. Connect a producer repo with an Express endpoint such as `GET /api/users/:id` that returns `{ userId: 123 }`.
 2. Connect a consumer that calls the endpoint, such as `fetch("/api/users/123")`. Wait for both repos to finish indexing and open **Dependencies**.
-3. Open a PR in the producer that renames `userId` to `customerId`. In MergeLens AI, choose **Pull requests**, select **Analyze PR**, and enter its number.
+3. Open a PR in the producer that renames `userId` to `customerId`. In MergeLens AI, choose **Pull requests**, select **Analyze PR**, and select the PR from the searchable list.
 4. Open **View report** to review the changed field and matching consumer call sites. With AI explanations enabled, suggestions appear in the report when findings are available.
 
 ## Verification

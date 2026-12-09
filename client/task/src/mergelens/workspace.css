@@ -93,3 +93,4 @@
 .mergelens-spinner { animation: spin .85s linear infinite; }
 @media (prefers-reduced-motion: reduce) { .mergelens-spinner { animation: none; } }
 .mergelens-setting-description { color: var(--muted); margin-top: -8px; }
+.mergelens-pr-loading { display: flex; align-items: center; gap: 8px; color: var(--muted); }

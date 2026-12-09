@@ -5,6 +5,7 @@ import { authBase, githubLogin, listGitHubBranches, listGitHubRepositories, requ
 import "./workspace.css";
 import DependencyGraph from "./DependencyGraph";
 import ScrollPicker from "./ScrollPicker";
+import PullRequestPicker from "./PullRequestPicker";
 
 const count = n => String(n).padStart(2, "0");
 
@@ -25,6 +26,8 @@ export default function Workspace({ onSignOut }) {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [activeReport, setActiveReport] = useState("");
+  const [analysisRepository, setAnalysisRepository] = useState("");
+  const [analysisPull, setAnalysisPull] = useState(null);
   const path = `/workspaces/${selected}`;
   let preferenceKey;
   try {
@@ -115,6 +118,7 @@ export default function Workspace({ onSignOut }) {
   function submit(event) {
     event.preventDefault();
     if (mode === "connect" && (!repositoryName || !branch)) return;
+    if (mode === "analyze" && (!analysisRepository || !analysisPull)) return;
     const form = Object.fromEntries(new FormData(event.currentTarget));
     action(async () => {
       if (mode === "create") {
@@ -125,7 +129,7 @@ export default function Workspace({ onSignOut }) {
         name: repositoryName, branch,
       });
       if (mode === "analyze") {
-        await request(`${path}/repositories/${form.repository}/analyze`, "POST", { pr: Number(form.pr) });
+        await request(`${path}/repositories/${analysisRepository}/analyze`, "POST", { pr: analysisPull.number });
         setPanel("Pull requests");
       }
       if (mode === "link") await request(path, "PUT", {
@@ -135,6 +139,13 @@ export default function Workspace({ onSignOut }) {
         name: form.name, shareWithGemini: Boolean(form.ai),
       });
     });
+  }
+
+  function openAnalysis() {
+    setError("");
+    setAnalysisRepository("");
+    setAnalysisPull(null);
+    setMode("analyze");
   }
 
   async function connect() {
@@ -187,7 +198,7 @@ export default function Workspace({ onSignOut }) {
             Dependencies: "Trace REST endpoints to their cross-repository consumers.",
             "Pull requests": "Review potential breaking changes before merge.",
           }[panel]}</p></div>
-            {workspace && <button className="primary" disabled={openingRepositoryPicker} aria-busy={openingRepositoryPicker} onClick={panel === "Pull requests" ? () => setMode("analyze") :
+            {workspace && <button className="primary" disabled={openingRepositoryPicker} aria-busy={openingRepositoryPicker} onClick={panel === "Pull requests" ? openAnalysis :
               panel === "Dependencies" ? () => setMode("link") : connect}>
               {openingRepositoryPicker ? <LoaderCircle size={17} className="mergelens-spinner" aria-hidden="true" /> : <Plus size={17} />}
               {openingRepositoryPicker ? "Loading repositories\u2026" : panel === "Pull requests" ? "Analyze PR" :
@@ -309,9 +320,15 @@ export default function Workspace({ onSignOut }) {
           <select name={role} required><option value="">Select a repository</option>
             {repos.map(repo => <option key={repo._id} value={repo.fullName}>{repo.fullName}</option>)}</select></label>)}
         {mode === "analyze" && <>
-          <label>Repository<select name="repository" required><option value="">Select a repository</option>
+          <label>Repository<select name="repository" value={analysisRepository} required disabled={busy} onChange={event => {
+            setAnalysisRepository(event.target.value);
+            setAnalysisPull(null);
+            setError("");
+          }}><option value="">Select a repository</option>
             {repos.filter(repo => repo.status !== "revoked").map(repo => <option key={repo._id} value={repo._id}>{repo.fullName}</option>)}</select></label>
-          <label>Pull request number<input name="pr" type="number" min="1" required /></label>
+          {analysisRepository && <PullRequestPicker key={analysisRepository}
+            repositoryPath={path + "/repositories/" + analysisRepository}
+            value={analysisPull} onChange={setAnalysisPull} />}
         </>}
         {mode === "settings" && <>
           <label className="mergelens-checkbox"><input type="checkbox" name="ai" defaultChecked={data?.workspace.shareWithGemini} aria-describedby="ai-analysis-description" /> Enable AI explanations</label>
@@ -324,9 +341,9 @@ export default function Workspace({ onSignOut }) {
           }}>Delete workspace</button>
         </>}
         <div className="mergelens-dialog-actions"><button type="button" onClick={() => { setMode(""); setError(""); }}>Cancel</button>
-          <button className="primary" disabled={busy || (mode === "connect" && !branch)}>
+          <button className="primary" disabled={busy || (mode === "connect" && !branch) || (mode === "analyze" && !analysisPull)}>
             {busy && mode === "connect" && <LoaderCircle size={17} className="mergelens-spinner" aria-hidden="true" />}
-            {busy ? (mode === "connect" ? "Connecting\u2026" : "Working\u2026") : "Save"}
+            {busy ? (mode === "connect" ? "Connecting\u2026" : "Working\u2026") : mode === "analyze" ? "Analyze PR" : "Save"}
           </button></div>
       </form></div>}
     </div>

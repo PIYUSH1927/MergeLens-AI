@@ -152,6 +152,17 @@ router.post(repositoryPath + "/index", handle(async (req, res) => {
   await enqueue(req.repository, "index");
   res.sendStatus(202);
 }));
+router.get(repositoryPath + "/pull-requests", handle(async (req, res) => {
+  if (!req.user.accessToken) return res.status(400).json({ error: "Connect GitHub first" });
+  if (req.repository.status === "revoked") return res.status(403).json({ error: "Repository access was revoked" });
+  const path = repoPath(req.repository.fullName) + "/pulls?state=all&sort=updated&direction=desc";
+  const pulls = await pages(req.user.accessToken, path, Infinity);
+  res.json(pulls.map(pull => ({
+    number: pull.number, title: pull.title, author: pull.user?.login,
+    status: pull.merged_at ? "Merged" : pull.state === "closed" ? "Closed" : pull.draft ? "Draft" : "Open",
+    source: pull.head?.ref, target: pull.base?.ref,
+  })));
+}));
 router.post(repositoryPath + "/analyze", handle(async (req, res) => {
   const pr = z.number().int().positive().parse(req.body.pr);
   await enqueue(req.repository, "analysis", pr);
