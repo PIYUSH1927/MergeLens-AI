@@ -1,285 +1,160 @@
-import React, { useEffect, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import axios from "axios";
+﻿import React, { useEffect, useState } from "react";
+import { Check, CreditCard } from "lucide-react";
+import { authBase, request } from "../mergelens/api";
 import "./Pricing.css";
-import { motion } from "framer-motion";
 
-const Pricing = () => {
-  const navigate = useNavigate();
-  const isAuthenticated = localStorage.getItem("token");
+const plans = [
+  { name: "Free", amount: 0, description: "Get started with cross-repository impact analysis." },
+  { name: "Pro", amount: 499, description: "More room for active repositories and regular pull request reviews." },
+  { name: "Enterprise", amount: 1499, description: "Unlimited workspace capacity and direct account support." },
+];
+const limitLabels = {
+  workspaces: ["workspaces", "Unlimited workspaces"],
+  repositoriesPerWorkspace: ["repositories per workspace", "Unlimited repositories per workspace"],
+  analysesPerMonth: ["PR analyses per calendar month", "Unlimited PR analyses"],
+};
+const tools = ["Repository workspaces", "REST dependency graph", "Pull request impact reports"];
+const currency = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 0 });
 
-  const [currentPlan, setCurrentPlan] = useState("Free Plan");
-  const [Imports, setCurrentImports] = useState(0);
-  const [isLoading, setIsLoading] = useState(false);
+async function billingRequest(path, token, body) {
+  const response = await fetch(authBase + path, {
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    ...(body && { method: "POST", body: JSON.stringify(body) }),
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.message || data.error || "The billing service could not complete this request.");
+  return data;
+}
 
-  const token = localStorage.getItem("token");
-  let userId = null;
-
-  if (token) {
-    try {
-      const decoded = JSON.parse(atob(token.split(".")[1]));
-      userId = decoded.id;
-    } catch (error) {
-      console.error("Invalid token:", error);
-    }
+export default function Pricing({ token }) {
+  const [account, setAccount] = useState(null);
+  const [planLimits, setPlanLimits] = useState(null);
+  const [checkoutConfig, setCheckoutConfig] = useState(null);
+  const [limitsError, setLimitsError] = useState(false);
+  const [checkoutPlan, setCheckoutPlan] = useState(null);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  let userId;
+  try {
+    userId = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).id;
+  } catch {
+    userId = null;
   }
 
   useEffect(() => {
-    if (!userId) return;
-
-    axios
-      .get(`https://sooru-ai.onrender.com/api/user/${userId}`)
-      .then((res) => {
-        setCurrentPlan(res.data.currentPlan || "Free Plan");
-        setCurrentImports(res.data.Imports);
+    let active = true;
+    if (!userId) return undefined;
+    billingRequest("/billing/prices", token).then(data => {
+      if (active && Number.isInteger(data?.prices?.Pro) && Number.isInteger(data?.prices?.Enterprise)) setCheckoutConfig(data);
+      else if (active) setLimitsError(true);
+    }).catch(() => { if (active) setLimitsError(true); });
+    request("/plans")
+      .then(data => {
+        if (active && data?.Free && data.Pro && data.Enterprise) setPlanLimits(data);
+        else if (active) setLimitsError(true);
       })
-      .catch((err) => console.error("Error fetching plan:", err));
-  }, [userId]);
+      .catch(() => { if (active) setLimitsError(true); });
+    billingRequest(`/api/user/${encodeURIComponent(userId)}`, token)
+      .then(data => { if (active) setAccount(data); })
+      .catch(() => { if (active) setError("Your current plan could not be loaded."); });
+    return () => { active = false; };
+  }, [token, userId]);
 
-  const handlePlanSelection = (plan) => {
-    if (plan === "Pro Plan" && currentPlan.includes("Enterprise Plan")) {
-      alert(
-        "You're already on the Enterprise Plan, which includes all Pro Plan features!"
-      );
-      return;
-    }
-    if (plan === "Pro Plan" && Imports >= 10) {
-      alert(
-        "You have already imported 10 repositories. Upgrade to Enterprise Plan to import more."
-      );
-      return;
-    }
-
-    if (!isAuthenticated) {
-      navigate("/register");
-    } else if (plan === "Free Plan" || plan === currentPlan) {
-      alert(`${plan} is always active!`);
-    } else {
-      handlePayment(plan);
-    }
-  };
-
-  const handlePayment = async (plan) => {
-    const planPrices = {
-      "Pro Plan": 499,
-      "Enterprise Plan": 1499,
-    };
-
-    const amount = planPrices[plan];
-
+  async function checkout(plan) {
+    setError("");
+    setNotice("");
+    setCheckoutPlan(plan.name);
     try {
-      setIsLoading(true);
-
-      const keyResponse = await fetch(
-        "https://sooru-ai.onrender.com/get-razorpay-key"
-      );
-      const { key } = await keyResponse.json();
-
-      const response = await fetch(
-        "https://sooru-ai.onrender.com/create-order",
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ amount, currency: "INR" }),
-        }
-      );
-
-      const data = await response.json();
-      if (!data.orderId) {
-        setIsLoading(false);
-        alert("Failed to create payment order.");
-        return;
+      if (!window.Razorpay) throw new Error("Checkout could not load. Refresh the page and try again.");
+      const { key } = await billingRequest("/get-razorpay-key", token);
+      if (!key) throw new Error("Checkout is currently unavailable.");
+      const { orderId, amount, currency } = await billingRequest("/create-order", token, { plan: plan.name });
+      if (!orderId || !Number.isInteger(amount) || currency !== "INR") throw new Error("The billing service could not create an order.");
+      if (amount !== checkoutConfig.prices[plan.name] * 100) {
+        throw new Error("The plan price changed. Refresh Pricing before paying.");
       }
-
-      const options = {
+      const payment = new window.Razorpay({
         key,
-        amount: amount * 100,
-        currency: "INR",
-        name: "DocufyAi",
-        description: `${plan} Subscription`,
-        order_id: data.orderId,
-
-        handler: async function (response) {
+        amount,
+        currency,
+        name: "MergeLens AI",
+        description: `${plan.name} Plan`,
+        order_id: orderId,
+        theme: { color: "#234438" },
+        modal: { ondismiss: () => setCheckoutPlan(null) },
+        handler: async ({ razorpay_payment_id, razorpay_order_id, razorpay_signature }) => {
           try {
-            const verifyResponse = await fetch(
-              "https://sooru-ai.onrender.com/verify-payment",
-              {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({
-                  razorpay_payment_id: response.razorpay_payment_id,
-                  razorpay_order_id: response.razorpay_order_id,
-                  razorpay_signature: response.razorpay_signature,
-                  userId,
-                  plan,
-                }),
-              }
-            );
-
-            const verifyData = await verifyResponse.json();
-            setIsLoading(false);
-            if (verifyResponse.ok && verifyData.success) {
-              alert(`✅ Payment Successful!`);
-              updatePlan(plan);
-            } else {
-              alert("Payment verification failed.");
-            }
-          } catch (error) {
-            console.error("Verification error:", error);
-            alert("Payment verification error.");
+            const result = await billingRequest("/verify-payment", token, {
+              razorpay_payment_id, razorpay_order_id, razorpay_signature,
+              userId, plan: `${plan.name} Plan`,
+            });
+            if (!result.success) throw new Error("Payment verification failed.");
+            setAccount(previous => ({ ...previous, currentPlan: result.currentPlan || `${plan.name} Plan` }));
+            setNotice(result.currentPlan?.startsWith("Enterprise") && plan.name === "Pro"
+              ? "Your Enterprise plan is still active." : `${plan.name} plan activated.`);
+          } catch (err) {
+            setError(err.message);
+          } finally {
+            setCheckoutPlan(null);
           }
         },
-
-        prefill: {
-          name: "User",
-          email: "user@example.com",
-          contact: "9999999999",
-        },
-        theme: { color: "#000" },
-        modal: {
-          ondismiss: function () {
-            setIsLoading(false);
-          },
-        },
-      };
-
-      const rzp = new window.Razorpay(options);
-      rzp.open();
-    } catch (error) {
-      setIsLoading(false);
-      console.error("Payment error:", error);
-      alert("Payment failed!");
+      });
+      payment.open();
+    } catch (err) {
+      setError(err.message);
+      setCheckoutPlan(null);
     }
-  };
+  }
 
-  const updatePlan = async (plan) => {
-    if (!userId) return;
-
-    const updatedPlan =
-      plan === "Pro Plan"
-        ? "Pro Plan (₹499 one-time)"
-        : "Enterprise Plan (₹1,499 one-time)";
-
-    const expiryDate = new Date();
-    expiryDate.setDate(expiryDate.getDate() + 30);
-
-    try {
-      const response = await axios.put(
-        `https://sooru-ai.onrender.com/api/user/${userId}`,
-        {
-          currentPlan: updatedPlan,
-        }
-      );
-
-      if (response.status === 200) {
-        setCurrentPlan(updatedPlan);
-      } else {
-        console.error("Failed to update plan:", response.data);
-        alert("Failed to update your subscription.");
-      }
-    } catch (error) {
-      console.error("Error updating plan:", error);
-      alert("An error occurred while updating your plan.");
-    }
-  };
-
+  const current = account && (account.currentPlan || "Free Plan");
   return (
-    <div className="pricing-page">
-      {isLoading && (
-        <div className="loading-overlay">
-          <div className="spinner"></div>
-          <p>Processing payment...</p>
-        </div>
-      )}
-
-      <motion.h1
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        transition={{ duration: 1 }}
-      >
-        Choose the Best Plan for You
-      </motion.h1>
-      <p className="pricing-subtitle">
-        Simple, transparent pricing for individuals, teams, and enterprises.
-      </p>
-
-      <div className="pricing-cards">
-        {[
-          {
-            title: "Free Plan",
-            price: "₹0",
-            period: "forever free",
-            description: "Perfect for individuals getting started.",
-            features: [
-              "AI-Generated API Docs",
-              "GitHub Sync (1 Repo)",
-              "Versioned API Documentation",
-              "Copy API docs to clipboard",
-            ],
-          },
-          {
-            title: "Pro Plan",
-            price: "₹499",
-            period: "one-time payment",
-            description: "Best for developers and small teams.",
-            features: [
-              "GitHub Sync (Up to 10 Repos)",
-              "Download API docs",
-              "Interactive Chat Assistance",
-              "Sync latest API changes",
-              "All Free Plan features included",
-            ],
-          },
-          {
-            title: "Enterprise Plan",
-            price: "₹1,499",
-            period: "one-time payment",
-            description: "Best for large teams and organizations.",
-            features: [
-              "AI-Generated API Docs (Unlimited)",
-              "GitHub Sync (Unlimited Repos)",
-              "Priority Support",
-              "All Pro Plan features included",
-            ],
-          },
-        ].map((plan, index) => (
-          <motion.div
-            key={index}
-            className="pricing-card"
-            whileHover={{ scale: 1.05 }}
-          >
-            <h2>{plan.title}</h2>
-            <div className="pricing-price-block">
-              <span className="pricing-price">{plan.price}</span>
-              <span className="pricing-period">{plan.period}</span>
-            </div>
-            <p className="pricing-desc">{plan.description}</p>
-            <ul>
-              {plan.features.map((feature, i) => (
-                <li key={i}>{feature}</li>
-              ))}
-            </ul>
-            <motion.button
-              whileHover={{ scale: 1.1 }}
-              whileTap={{ scale: 0.9 }}
-              className="pricing-btn"
-              onClick={() => handlePlanSelection(plan.title)}
-              disabled={currentPlan.includes(plan.title)}
-              style={
-                currentPlan.includes(plan.title)
-                  ? { backgroundColor: "gray", cursor: "not-allowed" }
-                  : {}
-              }
-            >
-              {plan.title === "Free Plan" || currentPlan.includes(plan.title)
-                ? "Activated"
-                : "Upgrade Plan"}
-            </motion.button>
-          </motion.div>
-        ))}
+    <main className="mergelens-pricing">
+      <header className="mergelens-pricing-heading">
+        <h1>Plans and billing</h1>
+        <p>View your current plan and manage your MergeLens AI subscription.</p>
+      </header>
+      {current && <p className="mergelens-current-plan"><CreditCard size={17} /> Current plan <strong>{current}</strong></p>}
+      {!userId && <p role="alert" className="mergelens-pricing-error">Your account details could not be read from this session.</p>}
+      {checkoutConfig?.testing && <p role="status" className="mergelens-pricing-notice">Temporary checkout pricing is active.</p>}
+      {limitsError && <p role="alert" className="mergelens-pricing-error">Plan prices or limits could not be loaded. Refresh the page before paying.</p>}
+      {error && <p role="alert" className="mergelens-pricing-error">{error}</p>}
+      {notice && <p role="status" className="mergelens-pricing-notice">{notice}</p>}
+      <div className="mergelens-plans">
+        {plans.map(plan => {
+          const active = current?.startsWith(plan.name);
+          const included = plan.name === "Pro" && current?.startsWith("Enterprise");
+          const amount = checkoutConfig?.prices[plan.name] ?? plan.amount;
+          const limits = planLimits?.[plan.name];
+          return (
+            <section key={plan.name} className={active ? "mergelens-plan mergelens-plan-active" : "mergelens-plan"}>
+              <h2>{plan.name}</h2>
+              <p className="mergelens-plan-price">{currency.format(amount)} {plan.amount > 0 && <small>one-time payment</small>}</p>
+              <p>{plan.description}</p>
+              {limits && <ul className="mergelens-plan-limits">
+                {Object.entries(limitLabels).map(([key, [label, unlimited]]) => (
+                  <li key={key}><Check size={16} aria-hidden="true" />
+                    {limits[key] == null ? unlimited : limits[key] + " " + label}
+                  </li>
+                ))}
+                {plan.name === "Enterprise" && <li><Check size={16} aria-hidden="true" />Direct account support</li>}
+              </ul>}
+              {userId && !limits && !limitsError && <p role="status">Loading plan limits...</p>}
+              <div className="mergelens-plan-action">
+                {!plan.amount || active || included
+                  ? <span>{active ? "Current plan" : included ? "Included with Enterprise" : "Free tier"}</span>
+                  : <button type="button" disabled={Boolean(checkoutPlan) || !account || !planLimits || !checkoutConfig} aria-busy={checkoutPlan === plan.name} onClick={() => checkout(plan)}>
+                    {checkoutPlan === plan.name ? "Checkout in progress" : checkoutConfig?.testing ? "Test " + plan.name + " checkout" : `Upgrade to ${plan.name}`}
+                  </button>}
+              </div>
+            </section>
+          );
+        })}
       </div>
-    </div>
+      <section className="mergelens-pricing-tools">
+        <h2>Included in every plan</h2>
+        <p>PR analysis limits reset on the first day of each month (UTC).</p>
+        <ul>{tools.map(tool => <li key={tool}><Check size={16} aria-hidden="true" />{tool}</li>)}</ul>
+      </section>
+    </main>
   );
-};
-
-export default Pricing;
+}

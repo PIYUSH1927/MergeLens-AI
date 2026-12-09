@@ -2,9 +2,10 @@ import React, { useState, useEffect } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
 import { FaTimes } from "react-icons/fa";
-import "./Login.css";
+import { Github, Radar } from "lucide-react";
+import "./Auth.css";
 
-const Login = () => {
+const Login = ({ onSignIn }) => {
   const [formData, setFormData] = useState({ email: "", password: "" });
   const [showForgotPassword, setShowForgotPassword] = useState(false);
   const [resetData, setResetData] = useState({ email: "", newPassword: "", otp: "" });
@@ -28,8 +29,8 @@ const Login = () => {
         },
         withCredentials: true,
       });
-      localStorage.setItem("token", res.data.token);
-      navigate("/home");
+      if (!res.data.token) throw new Error("Sign-in did not return a session");
+      onSignIn(res.data.token);
     } catch (err) {
       alert("Login failed! Incorrect username or password");
     } finally {
@@ -77,11 +78,11 @@ const Login = () => {
     setLoading(true);
     try {
 
-      const userCheckRes = await axios.post("https://sooru-ai.onrender.com/api/auth/checkuser", { email: resetData.email });
+      const userCheckRes = await axios.post("https://sooru-ai.onrender.com/api/auth/checkuser", { email: resetData.email.trim() });
 
       if (userCheckRes.data.exists) {
 
-        await axios.post("https://sooru-ai.onrender.com/api/auth/sendotp", { email: resetData.email });
+        await axios.post("https://sooru-ai.onrender.com/api/auth/sendotp", { email: resetData.email.trim() });
         setOtpSent(true);
         alert(`OTP sent to ${resetData.email}`);
         setCountdown(60);
@@ -89,7 +90,7 @@ const Login = () => {
         alert("User does not exist. Please enter a registered email.");
       }
     } catch (error) {
-      alert("Error verifying email. Please try again.");
+      alert(error.response?.data?.message || "Could not send the verification code. Try again.");
     } finally {
       setLoading(false);
     }
@@ -113,7 +114,7 @@ const Login = () => {
     setLoading(true);
     try {
       const res = await axios.post("https://sooru-ai.onrender.com/api/auth/resetpassword", {
-        email: resetData.email,
+        email: resetData.email.trim(),
         otp: resetData.otp,
         newPassword: resetData.newPassword,
       });
@@ -133,7 +134,7 @@ const Login = () => {
   };
 
   return (
-    <div className="login-container body">
+    <div className="mergelens-auth">
       {loading && (
         <div className="loading-overlay">
           <div className="loading-spinner"></div>
@@ -141,44 +142,42 @@ const Login = () => {
       )}
       <div className="form-container">
         <div className="form-logo">
-          <div className="form-logo-title">DocufyAi</div>
+          <a href="/" className="form-logo-title"><span><Radar size={20} /></span> MergeLens AI</a>
         </div>
         <h2>Welcome back</h2>
-        <p className="form-subtitle">Sign in to continue building great docs</p>
+        <p className="form-subtitle">Sign in to your impact analysis workspace.</p>
         <form onSubmit={handleSubmit}>
-          <input type="email" name="email" placeholder="Email address" value={formData.email} onChange={handleChange} required />
-          <input type="password" name="password" placeholder="Password" value={formData.password} onChange={handleChange} required />
+          <input type="email" name="email" placeholder="Email address" aria-label="Email address" value={formData.email} onChange={handleChange} required />
+          <input type="password" name="password" placeholder="Password" aria-label="Password" value={formData.password} onChange={handleChange} required />
           <button type="submit" disabled={loading}>{loading ? "Signing in..." : "Sign In"}</button>
         </form>
 
-        <p className="forgot-password" onClick={() => setShowForgotPassword(true)}>Forgot Password?</p>
+        <button type="button" className="forgot-password" onClick={() => setShowForgotPassword(true)}>Forgot password?</button>
 
         <div className="auth-divider"><span>or continue with</span></div>
 
         <button className="github-btn" onClick={handleGitHubLogin}>
-          <img src="https://github.githubassets.com/images/modules/logos_page/GitHub-Mark.png" alt="GitHub Logo" className="github-logo" />
+          <Github size={17} aria-hidden="true" />
           Login with GitHub
         </button>
 
         <p className="register-link">
           Don't have an account?{" "}
-          <span onClick={() => navigate("/register")} className="register-text">Sign up free</span>
+          <button type="button" className="register-text" onClick={() => navigate("/register")}>Sign up free</button>
         </p>
       </div>
 
       {showForgotPassword && (
         <div className="otp-popup">
-          <div className="otp-box">
+          <div className="otp-box" role="dialog" aria-modal="true" aria-labelledby="auth-otp-title">
             {loading && (
               <div className="otp-loading">
                 <div className="loading-spinner" />
               </div>
             )}
-            <span className="close-popup" onClick={() => setShowForgotPassword(false)} role="button" aria-label="Close">
-              <FaTimes />
-            </span>
-            <h3>Reset Password</h3>
-            <input type="email" name="email" placeholder="Your email address" value={resetData.email} onChange={handleResetChange} />
+            <button type="button" className="close-popup" onClick={() => setShowForgotPassword(false)} aria-label="Close"><FaTimes /></button>
+            <h3 id="auth-otp-title">Reset Password</h3>
+            <input type="email" name="email" placeholder="Your email address" aria-label="Your email address" value={resetData.email} onChange={handleResetChange} />
             <button onClick={sendOtp} disabled={loading || countdown > 0}>
               {countdown > 0 ? `Resend OTP in ${countdown}s` : "Send OTP"}
             </button>
@@ -186,8 +185,8 @@ const Login = () => {
               <>
                 <p className="otp-message">OTP sent to {resetData.email}</p>
                 <p>(Check spam folder if not received)</p>
-                <input type="text" name="otp" placeholder="Enter OTP" value={resetData.otp} onChange={handleResetChange} maxLength={4} />
-                <input type="password" name="newPassword" placeholder="New Password" value={resetData.newPassword} onChange={handleResetChange} />
+                <input type="text" name="otp" placeholder="Enter OTP" aria-label="Enter OTP" value={resetData.otp} onChange={handleResetChange} maxLength={4} />
+                <input type="password" name="newPassword" placeholder="New Password" aria-label="New Password" value={resetData.newPassword} onChange={handleResetChange} />
                 <button onClick={handleResetSubmit} disabled={loading}>Reset Password</button>
               </>
             )}

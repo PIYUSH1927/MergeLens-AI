@@ -1,25 +1,16 @@
 {
-  "name": "DocufyAi - AI-Powered API Documentation",
-  "short_name": "DocufyAi - AI-Powered API Documentation",
+  "name": "MergeLens AI",
+  "short_name": "MergeLens AI",
+  "description": "AI-Powered Cross-Repository Impact Analysis Platform. Know what breaks before you merge.",
   "icons": [
     {
-      "src": "/favicon.ico",
-      "sizes": "64x64 32x32 24x24 16x16",
-      "type": "image/x-icon"
-    },
-    {
-      "src": "/android-chrome-192x192.png",
-      "type": "image/png",
-      "sizes": "192x192"
-    },
-    {
-      "src": "/android-chrome-512x512.png",
-      "type": "image/png",
-      "sizes": "512x512"
+      "src": "./mergelens-favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml"
     }
   ],
-  "start_url": "/",
+  "start_url": "./",
   "display": "standalone",
-  "theme_color": "#000000",
-  "background_color": "#ffffff"
+  "theme_color": "#101316",
+  "background_color": "#101316"
 }

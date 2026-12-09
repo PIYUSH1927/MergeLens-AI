@@ -1,0 +1,95 @@
+﻿.mergelens-shell,.mergelens-public {--bg:#101316;--surface:#171b1f;--border:#2a3036;--muted:#a0aab3;--text:#edf1f3;--accent:#8de4c0;background:var(--bg);color:var(--text);min-height:100vh}
+.mergelens-shell {display:grid;grid-template-columns:236px minmax(0,1fr)}
+.mergelens-shell button,.mergelens-shell select,.mergelens-shell input {font:inherit;color:inherit}
+.mergelens-shell button,.mergelens-public a {cursor:pointer;background:#20262a;border:1px solid var(--border);border-radius:8px;padding:8px 13px;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.mergelens-shell button:hover {border-color:#74828b}
+.mergelens-shell button:disabled {opacity:.5;cursor:default}
+.mergelens-shell button.primary,.mergelens-public a.primary {background:var(--accent);border-color:var(--accent);color:#10231b;font-weight:700}
+.mergelens-sidebar {background:#14181b;border-right:1px solid var(--border);display:flex;flex-direction:column;padding:21px 15px;gap:28px;min-width:0}
+.mergelens-brand {display:flex;align-items:center;gap:10px;font-weight:750;font-size:20px;letter-spacing:-.04em;padding:2px 7px}
+.mergelens-brand span {background:#234438;color:var(--accent);border-radius:8px;display:grid;place-items:center;width:34px;height:34px}
+.mergelens-workspace-switch label {display:block;font-size:12px;color:var(--muted);margin-bottom:6px}
+.mergelens-workspace-switch div {display:flex;gap:5px}
+.mergelens-workspace-switch select {flex:1;min-width:0}
+.mergelens-shell select,.mergelens-shell input {background:#111518;border:1px solid var(--border);border-radius:7px;padding:8px}
+.mergelens-sidebar nav {display:grid;gap:4px}
+.mergelens-sidebar nav button {justify-content:flex-start;background:transparent;border-color:transparent;color:var(--muted)}
+.mergelens-sidebar nav .current {color:var(--text);background:#23312d;border-color:#35443e}
+.mergelens-sidebar nav .current svg {color:var(--accent)}
+.mergelens-account {margin-top:auto;display:flex;gap:8px;align-items:center;justify-content:space-between;color:var(--muted);overflow-wrap:anywhere}
+.mergelens-top {display:flex;justify-content:space-between;align-items:center;gap:10px;border-bottom:1px solid var(--border);padding:16px clamp(16px,4vw,52px);font-size:13px}
+.mergelens-top span span {color:var(--muted);margin:0 6px}
+.mergelens-content {max-width:1400px;margin:auto;padding:35px clamp(16px,4vw,52px)}
+.mergelens-heading {display:flex;justify-content:space-between;align-items:flex-end;gap:14px;margin-bottom:26px}
+.mergelens-heading h1 {font-size:clamp(24px,4vw,38px);letter-spacing:-.05em;line-height:1.2;margin-bottom:6px}
+.mergelens-heading p,.mergelens-card p,.mergelens-empty p {color:var(--muted)}
+.mergelens-metrics {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:16px}
+.mergelens-metrics section,.mergelens-card,.mergelens-empty,.mergelens-dialog {background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:19px}
+.mergelens-metrics section {display:grid;gap:5px}
+.mergelens-metrics svg,.mergelens-empty svg {color:var(--accent)}
+.mergelens-metrics strong {font-size:26px;letter-spacing:-.04em}
+.mergelens-metrics span,.mergelens-card small {font-size:12px;color:var(--muted)}
+.mergelens-card {margin-bottom:16px}
+.mergelens-card h2,.mergelens-empty h2 {font-size:17px;margin-bottom:9px}
+.mergelens-card ul {list-style:none}
+.mergelens-card li {display:flex;align-items:center;gap:12px;flex-wrap:wrap;border-top:1px solid var(--border);padding:12px 0}
+.mergelens-card li > div {flex:1;min-width:140px;overflow-wrap:anywhere}
+.mergelens-card small {display:block}
+.mergelens-card a {display:inline-flex;align-items:center;gap:8px;color:var(--accent);margin-top:12px}
+.mergelens-status {text-transform:capitalize;font-size:12px;color:var(--accent);background:#233830;border-radius:20px;padding:4px 9px}
+.mergelens-report,.mergelens-report article {border-top:1px solid var(--border);padding:12px 0}
+.mergelens-edge small {margin-left:auto}
+.mergelens-empty {display:grid;justify-items:center;text-align:center;gap:10px;padding:55px 15px}
+.mergelens-overlay {position:fixed;inset:0;background:#080a0bd9;display:grid;place-items:center;padding:15px;z-index:1000}
+.mergelens-dialog {width:min(100%,455px);display:grid;gap:15px}
+.mergelens-dialog label {display:grid;gap:5px;font-size:13px;color:var(--muted);text-transform:none}
+.mergelens-dialog .mergelens-checkbox {display:flex;align-items:center;gap:8px}
+.mergelens-dialog-actions {display:flex;justify-content:flex-end;gap:8px}
+.mergelens-error,.mergelens-shell button.danger {color:#ffaea8}
+.mergelens-error {margin-bottom:12px}
+.mergelens-public {display:grid;place-content:center;padding:30px}
+.mergelens-public .mergelens-brand {padding:0;margin-bottom:34px}
+.mergelens-public h1 {font-size:clamp(40px,8vw,85px);line-height:1.02;letter-spacing:-.07em;max-width:800px}
+.mergelens-public p {margin:20px 0;color:var(--muted);max-width:52ch}
+.mergelens-public a {text-decoration:none;color:var(--text);margin:0 8px 8px 0}
+@media(max-width:870px){.mergelens-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:650px){.mergelens-shell{display:block}.mergelens-sidebar{gap:10px;border-right:0;border-bottom:1px solid var(--border)}.mergelens-sidebar nav{display:flex;overflow:auto}.mergelens-sidebar nav button{white-space:nowrap}.mergelens-heading{align-items:flex-start;flex-direction:column}.mergelens-account{display:none}}
+.mergelens-flow {height:360px;border:1px solid var(--border);border-radius:8px;overflow:hidden;margin-bottom:14px}
+.mergelens-public-layout {display:grid;grid-template-columns:minmax(0,1.3fr) minmax(300px,1fr);gap:clamp(24px,7vw,95px);align-items:center;max-width:1260px}
+.mergelens-example {padding:24px;background:var(--surface);border:1px solid var(--border);border-radius:13px}
+.mergelens-example h2 {display:flex;gap:8px;align-items:center;font-size:14px;margin-bottom:15px}
+.mergelens-example > div {background:#1f2827;border:1px solid #34443d;display:flex;align-items:center;gap:10px;padding:12px;border-radius:8px}
+.mergelens-example small {display:block;color:var(--muted)}
+.mergelens-example-arrow {margin:8px 0 4px 16px;color:var(--accent)}
+.mergelens-example p {font-size:13px;margin:15px 0 0}
+@media(max-width:800px){.mergelens-public-layout{grid-template-columns:minmax(0,1fr)}}
+
+.mergelens-top-actions, .mergelens-account-page nav { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.mergelens-top-actions a, .mergelens-account-page nav a { color: #8de4c0; text-decoration: none; }
+.mergelens-top-actions a:hover, .mergelens-account-page nav a:hover { text-decoration: underline; }
+.mergelens-account-page nav { padding: 16px clamp(16px, 4vw, 52px); background: #14181b; border-bottom: 1px solid #2a3036; }
+.mergelens-account-page nav :first-child { margin-right: auto; font-weight: 750; }
+
+.mergelens-sign-out-dialog { margin: auto; width: min(calc(100% - 32px), 430px); color: var(--text); }
+.mergelens-sign-out-dialog:not([open]) { display: none; }
+.mergelens-sign-out-dialog::backdrop { background: #080a0bd9; }
+.mergelens-sign-out-dialog h2 { font-size: 20px; }
+.mergelens-sign-out-dialog p { color: var(--muted); }
+
+.mergelens-overlay { overflow: auto; }
+.mergelens-overlay > .mergelens-dialog { max-height: calc(100dvh - 30px); overflow: auto; min-width: 0; align-content: start; }
+.mergelens-overlay > .mergelens-dialog > * { min-width: 0; }
+.mergelens-picker { min-width: 0; color: var(--muted); font-size: 13px; }
+.mergelens-picker > span { display: block; margin-bottom: 5px; }
+.mergelens-picker summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 12px; border: 1px solid var(--border); border-radius: 8px; background: #111518; color: var(--text); }
+.mergelens-picker summary::-webkit-details-marker { display: none; }
+.mergelens-picker summary span { overflow-wrap: anywhere; }
+.mergelens-picker summary svg { flex-shrink: 0; }
+.mergelens-picker-panel { display: grid; gap: 6px; padding: 7px; margin-top: 4px; border: 1px solid var(--border); border-radius: 8px; }
+.mergelens-picker-panel ul { list-style: none; max-height: min(170px, 27dvh); overflow: auto; overscroll-behavior: contain; }
+.mergelens-picker-panel li button { width: 100%; justify-content: space-between; text-align: left; background: transparent; border-color: transparent; overflow-wrap: anywhere; }
+.mergelens-picker-panel li button[aria-pressed="true"] { background: #233830; color: var(--accent); }
+
+.mergelens-spinner { animation: spin .85s linear infinite; }
+@media (prefers-reduced-motion: reduce) { .mergelens-spinner { animation: none; } }
+.mergelens-setting-description { color: var(--muted); margin-top: -8px; }

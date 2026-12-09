@@ -1,224 +1,117 @@
-import React, { useState, useEffect } from "react";
+﻿import React, { useEffect, useRef, useState } from "react";
 import axios from "axios";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
+import { CreditCard, LifeBuoy, UserRound } from "lucide-react";
+import { authBase } from "../mergelens/api";
 import "./Profile.css";
-import {
-  FaUser,
-  FaPhone,
-  FaEnvelope,
-  FaCrown,
-  FaTimes,
-  FaTag
-} from "react-icons/fa";
 
-const Profile = () => {
-  const navigate = useNavigate();
-
-  const [profile, setProfile] = useState({
-    firstName: "",
-    lastName: "",
-    email: "",
-    phone: "",
-    currentPlan: "",
-  });
-
-  const [isModalOpen, setIsModalOpen] = useState(false);
-
+export default function Profile() {
+  const [profile, setProfile] = useState(null);
+  const [saving, setSaving] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const support = useRef(null);
   const token = localStorage.getItem("token");
-  let userId = null;
+  let userId;
+  try {
+    userId = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).id;
+  } catch {
+    userId = null;
+  }
+  const endpoint = authBase + "/api/user/" + encodeURIComponent(userId);
 
-  if (token) {
+  useEffect(() => {
+    if (!userId) return undefined;
+    const controller = new AbortController();
+    axios.get(endpoint, {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: controller.signal,
+    }).then(({ data }) => {
+      setProfile({
+        firstName: data.firstName || "", lastName: data.lastName || "",
+        email: data.email || "", phone: data.phone || "",
+        currentPlan: data.currentPlan || "Free Plan",
+      });
+    }).catch(() => {
+      if (!controller.signal.aborted) setError("Your profile could not be loaded. Refresh the page to try again.");
+    });
+    return () => controller.abort();
+  }, [endpoint, token, userId]);
+
+  function edit(event) {
+    const { name, value } = event.target;
+    setProfile(previous => ({ ...previous, [name]: value }));
+    setNotice("");
+    setError("");
+  }
+
+  async function save(event) {
+    event.preventDefault();
+    setSaving(true);
+    setNotice("");
+    setError("");
     try {
-      const decoded = JSON.parse(atob(token.split(".")[1]));
-      userId = decoded.id;
-    } catch (error) {
-      console.error("Invalid token:", error);
+      const { firstName, lastName, phone } = profile;
+      await axios.put(endpoint, { firstName, lastName, phone }, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      setNotice("Profile saved.");
+    } catch {
+      setError("Your changes could not be saved. Try again.");
+    } finally {
+      setSaving(false);
     }
   }
 
-  useEffect(() => {
-    if (!userId) return;
-    axios
-      .get(`https://sooru-ai.onrender.com/api/user/${userId}`)
-      .then((res) => setProfile(res.data))
-      .catch((err) => console.error("Error fetching profile:", err));
-  }, [userId]);
-
-  const handleChange = (e) =>
-    setProfile({ ...profile, [e.target.name]: e.target.value });
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    if (!userId) {
-      alert("User ID not found. Please log in again.");
-      return;
-    }
-
-    const phonePattern = /^[0-9]{10}$/;
-    if (!phonePattern.test(profile.phone)) {
-      alert("❌ Please enter a valid 10-digit phone number.");
-      return;
-    }
-
-    try {
-      await axios.put(
-        `https://sooru-ai.onrender.com/api/user/${userId}`,
-        profile
-      );
-      alert("✅ Profile Updated!");
-      navigate("/home");
-    } catch (error) {
-      console.error("Error updating profile:", error);
-      alert("❌ Failed to update profile");
-    }
-  };
-
-  /* Initials for avatar circle */
-  const initials = `${profile.firstName?.[0] || ""}${profile.lastName?.[0] || ""}`.toUpperCase() || "U";
-
+  const enterprise = /^Enterprise\b/i.test(profile?.currentPlan || "");
   return (
-    <div className="bod">
-      <div className="profile-container">
-
-        {/* ── Header ── */}
-        <div className="profile-header">
-          <div className="profile-header-left">
-            <div className="profile-avatar">{initials}</div>
-            <h2 className="profile-title">My Profile</h2>
-          </div>
-          <button
-            className="small-upgrade-button"
-            onClick={() => {
-              if (profile.currentPlan === "Enterprise Plan (₹1,499/month)") {
-                setIsModalOpen(true);
-              } else {
-                alert("Upgrade to the Enterprise Plan to access support.");
-              }
-            }}
-          >
-            <FaCrown /> Support
-          </button>
-        </div>
-
-        <hr className="profile-divider" />
-
-        {/* ── Form ── */}
-        <form onSubmit={handleSubmit} className="profile-form">
-
-          {/* First & Last name side-by-side */}
-          <div className="form-row">
-            <div className="form-group">
-              <label>First Name</label>
-              <div className="input-group">
-                <FaUser className="icon" />
-                <input
-                  type="text"
-                  name="firstName"
-                  value={profile.firstName}
-                  onChange={handleChange}
-                  placeholder="First name"
-                  required
-                />
-              </div>
+    <main className="mergelens-profile">
+      <header className="mergelens-profile-heading">
+        <h1>Profile</h1>
+        <p>Manage your personal details and view your current plan.</p>
+      </header>
+      {error && <p className="mergelens-profile-error" role="alert">{error}</p>}
+      {!userId && <p role="alert">Your account details could not be read from this session.</p>}
+      {userId && !profile && !error && <p role="status">Loading profile…</p>}
+      {profile && <div className="mergelens-profile-grid">
+        <section className="mergelens-profile-card">
+          <h2><UserRound size={18} /> Personal information</h2>
+          <form className="mergelens-profile-form" onSubmit={save}>
+            <div className="mergelens-profile-fields">
+              <label>First name<input name="firstName" value={profile.firstName} onChange={edit} autoComplete="given-name" maxLength={100} required /></label>
+              <label>Last name<input name="lastName" value={profile.lastName} onChange={edit} autoComplete="family-name" maxLength={100} required /></label>
+              <label>Email address<input type="email" name="email" value={profile.email} autoComplete="email" disabled /></label>
+              <label>Phone number<input type="tel" name="phone" value={profile.phone} onChange={edit} autoComplete="tel" inputMode="numeric" pattern="[0-9]{10}" title="Enter a 10-digit phone number" required /></label>
             </div>
-
-            <div className="form-group">
-              <label>Last Name</label>
-              <div className="input-group">
-                <FaUser className="icon" />
-                <input
-                  type="text"
-                  name="lastName"
-                  value={profile.lastName}
-                  onChange={handleChange}
-                  placeholder="Last name"
-                  required
-                />
-              </div>
+            <div className="mergelens-profile-actions">
+              <button className="primary" disabled={saving}>{saving ? "Saving…" : "Save changes"}</button>
+              {notice && <span role="status">{notice}</span>}
             </div>
+          </form>
+        </section>
+        <section className="mergelens-profile-card mergelens-profile-plan">
+          <h2><CreditCard size={18} /> Current plan</h2>
+          <p>{profile.currentPlan}</p>
+          <Link to="/pricing">View plans and billing</Link>
+          <div className="mergelens-profile-support">
+            <h3><LifeBuoy size={16} /> Support</h3>
+            {enterprise
+              ? <button type="button" onClick={() => support.current.showModal()}>Contact support</button>
+              : <><p>Direct support is included with Enterprise.</p><Link to="/pricing">View Enterprise plan</Link></>}
           </div>
-
-          {/* Email */}
-          <div className="form-group">
-            <label>Email</label>
-            <div className="input-group">
-              <FaEnvelope className="icon" />
-              <input
-                type="email"
-                name="email"
-                value={profile.email}
-                readOnly
-                placeholder="Email address"
-              />
+        </section>
+        {enterprise && <dialog ref={support} className="mergelens-profile-card mergelens-support" aria-labelledby="support-title">
+          <h2 id="support-title">Contact support</h2>
+          <form action="https://formspree.io/f/xpwqvkvn" method="POST" className="mergelens-profile-form">
+            <input type="hidden" name="email" value={profile.email} />
+            <label>Message<textarea name="message" rows={5} required /></label>
+            <div className="mergelens-profile-actions">
+              <button type="button" onClick={() => support.current.close()}>Cancel</button>
+              <button className="primary" type="submit">Send message</button>
             </div>
-          </div>
-
-          {/* Phone */}
-          <div className="form-group">
-            <label>Phone</label>
-            <div className="input-group">
-              <FaPhone className="icon" />
-              <input
-                type="text"
-                name="phone"
-                value={profile.phone}
-                onChange={handleChange}
-                placeholder="10-digit phone number"
-                required
-              />
-            </div>
-          </div>
-
-          {/* Current Plan */}
-          <div className="form-group">
-            <label>Current Plan</label>
-            <div className="input-group plan-group">
-              <FaTag className="icon" />
-              <span className="plan-text">{profile.currentPlan || "Free Plan"}</span>
-              {profile.currentPlan !== "Enterprise Plan (₹1,999/month)" && (
-                <button
-                  type="button"
-                  className="small-upgrade-button"
-                  onClick={() => navigate("/pricing")}
-                >
-                  Upgrade
-                </button>
-              )}
-            </div>
-          </div>
-
-          <button type="submit" className="update-button">
-            Save Changes
-          </button>
-        </form>
-      </div>
-
-      {/* ── Support Modal ── */}
-      {isModalOpen && (
-        <div className="contact-modal">
-          <div className="contact-modal-content">
-            <FaTimes className="close-modal" onClick={() => setIsModalOpen(false)} />
-            <h2>Contact Support</h2>
-            <form
-              className="contact-form"
-              name="contactForm"
-              action="https://formspree.io/f/xpwqvkvn"
-              method="POST"
-            >
-              <input type="email" name="email" value={profile.email} readOnly className="hidden-email-input" />
-              <textarea
-                name="message"
-                placeholder="Write your message here…"
-                required
-                className="contact-textarea"
-              />
-              <button type="submit" className="contact-submit-btn">Submit</button>
-            </form>
-          </div>
-        </div>
-      )}
-    </div>
+          </form>
+        </dialog>}
+      </div>}
+    </main>
   );
-};
-
-export default Profile;
+}
