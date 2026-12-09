@@ -6,6 +6,7 @@ const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 const axios = require("axios");
 const { Resend } = require("resend");
+const { frontendOrigin } = require("../config/frontend");
 
 const router = express.Router();
 
@@ -212,15 +213,17 @@ router.get("/repos", authenticate, async (req, res) => {
 router.get("/github", passport.authenticate("github", { scope: ["user:email", "repo"] }));
 
 router.get("/github/callback",
-  passport.authenticate("github", { failureRedirect: "https://www.docufyai.in/login" }),
+  passport.authenticate("github", { failureRedirect: frontendOrigin() + "/login" }),
   (req, res) => {
     if (!req.user) {
-      return res.redirect("https://www.docufyai.in/login?error=UserNotAuthenticated");
+      return res.redirect(frontendOrigin() + "/login?error=UserNotAuthenticated");
     }
 
     const token = jwt.sign({ id: req.user.id }, process.env.JWT_SECRET, { expiresIn: "7d" });
 
-    res.redirect(`https://www.docufyai.in/home?token=${token}`);
+    res.set("Cache-Control", "no-store");
+    res.set("Referrer-Policy", "no-referrer");
+    res.redirect(`${frontendOrigin()}/home?token=${encodeURIComponent(token)}`);
   }
 );
 

@@ -1,0 +1,213 @@
+const { github, pages, installationToken, repoPath } = require("./github");
+const { Workspace, Repository, Document, Edge, Job, Report } = require("./models");
+const { sourcePath, ignored, parse, matches, changes } = require("./parser");
+const { embed, explain } = require("./gemini");
+const User = require("../models/User");
+
+async function access(workspace, repository) {
+
+  const owner = await User.findById(workspace.owner).select("accessToken");
+  if (!owner?.accessToken) throw new Error("Connect GitHub to continue");
+  if (repository.installationId) {
+    await github(owner.accessToken, repoPath(repository.fullName));
+    return installationToken(repository.installationId, repository.githubId);
+  }
+  return owner.accessToken;
+}
+
+async function read(token, base, filePath, sha) {
+  const blob = await github(token, `${base}/contents/${filePath.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(sha)}`);
+  if (blob.encoding !== "base64" || blob.size > 150000) return null;
+  return Buffer.from(blob.content, "base64").toString("utf8");
+}
+
+async function rebuildGraph(workspace) {
+  const repositories = await Repository.find({ workspace, indexedSha: { $exists: true }, status: { $ne: "revoked" } }).lean();
+  const snapshots = await Promise.all(repositories.map(repository => Document.find({
+    workspace, repository: repository._id, sha: repository.indexedSha,
+  }).select("ast").lean()));
+  const consumers = snapshots.flatMap((files, i) => files.flatMap(file =>
+    file.ast.consumers.map(usage => ({ usage: { ...usage, propertyReads: file.ast.propertyReads || [] }, consumer: repositories[i].fullName }))));
+  const edges = [];
+  for (const [i, files] of snapshots.entries()) {
+    const producer = repositories[i].fullName;
+    for (const file of files) {
+      for (const endpoint of file.ast.endpoints) {
+        for (const { consumer, usage } of consumers) {
+          if (consumer !== producer && matches(endpoint, usage) && edges.length < 5000) {
+            edges.push({ workspace, producer, consumer, endpoint, usage });
+          }
+        }
+      }
+    }
+  }
+  await Edge.deleteMany({ workspace });
+  if (edges.length) await Edge.insertMany(edges);
+}
+
+async function index(workspace, repository, token) {
+  const base = repoPath(repository.fullName);
+  await Repository.updateOne({ _id: repository._id }, { status: "indexing", warning: "" });
+  const commit = await github(token, `${base}/commits/${encodeURIComponent(repository.branch)}`);
+  const tree = await github(token, `${base}/git/trees/${commit.commit.tree.sha}?recursive=1`);
+  const eligible = tree.tree.filter(file => file.type === "blob" && file.mode !== "120000" && file.size <= 150000 &&
+    sourcePath.test(file.path) && !ignored.test(file.path));
+  const limit = Number(process.env.INDEX_FILE_LIMIT || 500);
+  const files = eligible.slice(0, limit);
+  const previous = new Map(await Document.find({
+    repository: repository._id, sha: repository.indexedSha || "",
+  }).lean().then(rows => rows.map(row => [row.path, row.ast])));
+  let incomplete = false;
+  let embeddings = 0;
+  let embeddingWarning = "";
+  for (const file of files) {
+    const old = previous.get(file.path);
+    const ast = old?.hash === file.sha && old.propertyReads ? old : {
+      ...parse(file.path, (await read(token, base, file.path, commit.sha)) ?? ""), hash: file.sha,
+    };
+    incomplete ||= ast.syntaxIncomplete;
+    await Document.updateOne({
+      workspace: workspace._id, repository: repository._id, sha: commit.sha, path: file.path,
+    }, { $set: { ast } }, { upsert: true });
+    if (workspace.shareWithGemini && !embeddingWarning && embeddings < 30 &&
+        (ast.endpoints.length || ast.consumers.length)) {
+      const contracts = [...ast.endpoints, ...ast.consumers].slice(0, 20)
+        .map(({ method, fields }) => ({ method, fields: fields?.filter(value => /^[A-Za-z_$][\w$]{0,59}$/.test(value)) }));
+      try {
+        await embed(workspace._id, JSON.stringify(contracts));
+        embeddings++;
+      } catch {
+        embeddingWarning = "Semantic indexing unavailable or quota reached.";
+      }
+    }
+  }
+  if (!await Repository.exists({ _id: repository._id, workspace: workspace._id, status: { $ne: "revoked" } })) {
+    await Document.deleteMany({ repository: repository._id });
+    return;
+  }
+  const warning = [tree.truncated || eligible.length > limit ? "Index is partial. GitHub or the file limit omitted files." : "",
+    incomplete ? "Some files contain syntax the parser could not fully resolve." : "", embeddingWarning].filter(Boolean).join(" ");
+  await Repository.updateOne({ _id: repository._id }, {
+    indexedSha: commit.sha, indexedFiles: files.length, indexedAt: new Date(), status: "ready", warning,
+  });
+  await rebuildGraph(workspace._id);
+  await Document.deleteMany({ repository: repository._id, sha: { $ne: commit.sha } });
+}
+
+async function analyze(workspace, repository, token, number) {
+  const base = repoPath(repository.fullName);
+  const pull = await github(token, `${base}/pulls/${number}`);
+  const alias = pull.head.repo?.full_name;
+  if (!alias) throw new Error("Pull request head repository is unavailable");
+  const files = await pages(token, `${base}/pulls/${number}/files`, 3);
+  let comparisonBase = pull.base.sha;
+  let comparisonWarning = "";
+  try {
+    const compare = await github(token, `${base}/compare/${pull.base.sha}...${pull.head.sha}?per_page=1`);
+    comparisonBase = compare.merge_base_commit.sha;
+  } catch {
+    comparisonWarning = "GitHub could not resolve the merge base. The comparison uses the target branch tip.";
+  }
+  const relevant = files.filter(file => sourcePath.test(file.filename) && !ignored.test(file.filename));
+  const graph = await Edge.find({ workspace: workspace._id, producer: repository.fullName }).lean();
+  const before = { endpoints: [] };
+  const after = { endpoints: [] };
+  let unsupported = false;
+  for (const file of relevant.slice(0, 60)) {
+    const oldPath = file.previous_filename || file.filename;
+    const original = file.status === "added" ? "" : await read(token, base, oldPath, comparisonBase);
+    const modified = file.status === "removed" ? "" : await read(token, base, file.filename, pull.head.sha);
+    if (original === null || modified === null) {
+      unsupported = true;
+      continue;
+    }
+    before.endpoints.push(...parse(oldPath, original).endpoints);
+    after.endpoints.push(...parse(file.filename, modified).endpoints);
+  }
+  const findings = changes(before, after).map(change => {
+    const affected = graph.filter(edge => matches(change, edge.usage)).map(({ consumer, usage }) => {
+      const { propertyReads = [], ...call } = usage;
+      return { consumer, ...call, relatedFields: propertyReads.filter(property => change.fields.includes(property.name)) };
+    });
+    const supported = change.type === "endpoint removed" || affected.some(usage => usage.relatedFields.length);
+    const manual = workspace.links.filter(link => link.producer === repository.fullName).map(link => link.consumer);
+    return { ...change, affected, manual, severity: affected.length && change.type === "endpoint removed" ? "high" : "medium",
+      confidence: affected.length && supported ? "likely" : "uncertain" };
+  });
+  const filter = { workspace: workspace._id, repository: repository._id, pr: number,
+    head: pull.head.sha, base: comparisonBase };
+  const previous = await Report.findOne(filter).lean();
+  const ai = previous && JSON.stringify(previous.findings) === JSON.stringify(findings) &&
+    previous.ai.status === "complete" ? previous.ai : await explain(workspace, findings);
+  const unindexed = await Repository.countDocuments({ workspace: workspace._id, status: { $ne: "ready" } });
+  const warning = [comparisonWarning,
+    relevant.length > 60 || pull.changed_files > files.length ? "Analysis is partial because the pull request exceeds the file limit." : "",
+    unsupported ? "Some changed files exceeded snapshot limits." : "",
+    unindexed ? "Some workspace repositories are not fully indexed." : "",
+  ].filter(Boolean).join(" ");
+  if (!await Repository.exists({ _id: repository._id, status: { $ne: "revoked" } })) return;
+  await Report.updateOne(filter, {
+    title: pull.title, repositoryName: repository.fullName, findings, ai, warning,
+    author: pull.user?.login, baseBranch: pull.base.ref, headBranch: pull.head.ref,
+    url: "https://github.com/" + repository.fullName + "/pull/" + number, changedFiles: pull.changed_files,
+  }, { upsert: true });
+  if (workspace.publishChecks && repository.installationId) {
+    await github(token, `${base}/check-runs`, {
+      method: "POST",
+      body: JSON.stringify({ name: "RippleAI impact analysis", head_sha: pull.head.sha,
+        status: "completed", conclusion: findings.length || warning ? "neutral" : "success",
+        output: { title: `${findings.length} potential impact findings`,
+          summary: [warning, ...findings.slice(0, 25).map(f => `${f.severity}: ${f.type} in ${f.path}:${f.line}`)].filter(Boolean).join("\n") ||
+            "No supported REST contract changes detected." } }),
+    });
+  }
+}
+
+async function enqueue(repository, type, pr, key = require("node:crypto").randomUUID()) {
+  await Job.updateOne({ key }, { $setOnInsert: { key, workspace: repository.workspace,
+    repository: repository._id, type, pr, status: "queued", available: new Date() } }, { upsert: true });
+}
+
+function startWorker(type) {
+  async function run() {
+    let job;
+    let repository;
+    try {
+      const now = new Date();
+      job = await Job.findOneAndUpdate({ type, $or: [
+        { status: "queued", available: { $lte: now } },
+        { status: "running", lease: { $lte: now } },
+      ] }, { $set: { status: "running", lease: new Date(Date.now() + 180000) },
+        $inc: { attempts: 1 } }, { sort: { available: 1 }, new: true });
+      if (!job) return;
+      const heartbeat = setInterval(() => Job.updateOne({ _id: job._id, attempts: job.attempts },
+        { lease: new Date(Date.now() + 180000) }).catch(() => {}), 30000);
+      try {
+        const workspace = await Workspace.findById(job.workspace);
+        repository = await Repository.findOne({ _id: job.repository, workspace: job.workspace });
+        if (workspace && repository && repository.status !== "revoked") {
+          const token = await access(workspace, repository);
+          if (type === "index") await index(workspace, repository, token);
+          else await analyze(workspace, repository, token, job.pr);
+        }
+        await Job.updateOne({ _id: job._id, attempts: job.attempts }, { status: "complete", error: "" });
+      } finally {
+        clearInterval(heartbeat);
+      }
+    } catch (error) {
+      if (!job) return;
+      const retry = job.attempts < 3 && ![401, 404, 422].includes(error.status);
+      const message = error.status ? error.message : "Job failed. Check integration settings and try again.";
+      await Job.updateOne({ _id: job._id, attempts: job.attempts }, {
+        status: retry ? "queued" : "failed", error: message,
+        available: new Date(Date.now() + Math.max((error.retryAfter || 0) * 1000, 5000 * 2 ** job.attempts + Math.random() * 1000)),
+      }).catch(() => {});
+      if (type === "index" && repository) await Repository.updateOne({ _id: repository._id, status: { $ne: "revoked" } },
+        { status: retry ? "queued" : "failed", warning: message }).catch(() => {});
+    } finally {
+      setTimeout(run, 2500);
+    }
+  }
+  run();
+}
+module.exports = { startWorker, enqueue, rebuildGraph };

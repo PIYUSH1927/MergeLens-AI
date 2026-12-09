@@ -5,39 +5,30 @@
   "scripts": {
     "start": "node app.js",
     "dev": "nodemon app.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "test": "node --test ripple/ripple.test.js",
+    "worker": "node ripple/standalone-worker.js"
   },
   "author": "",
   "license": "ISC",
   "description": "",
   "dependencies": {
-    "axios": "^1.8.3",
+    "axios": "^1.22.0",
     "bcryptjs": "^3.0.2",
-    "body": "^5.1.0",
-    "body-parser": "^1.20.3",
-    "cashfree-sdk": "^0.1.1",
-    "child_process": "^1.0.2",
     "cors": "^2.8.5",
-    "crypto": "^1.0.1",
     "dotenv": "^16.4.7",
-    "esprima": "^4.0.1",
     "express": "^4.21.2",
     "express-session": "^1.18.1",
-    "fs": "^0.0.1-security",
     "jsonwebtoken": "^9.0.2",
     "mongoose": "^8.11.0",
-    "multer": "^1.4.5-lts.1",
-    "nodemailer": "^6.10.0",
     "nodemon": "^3.1.9",
-    "openai": "^4.87.3",
-    "parser": "^0.1.4",
     "passport": "^0.7.0",
     "passport-github2": "^0.1.12",
-    "path": "^0.12.7",
-    "python-shell": "^5.0.0",
     "razorpay": "^2.9.6",
     "resend": "^6.9.3",
-    "rimraf": "^6.0.1",
-    "simple-git": "^3.27.0"
+    "tree-sitter": "^0.21.1",
+    "tree-sitter-javascript": "^0.23.1",
+    "tree-sitter-typescript": "^0.23.2",
+    "typescript": "^5.9.3",
+    "zod": "^4.6.7"
   }
 }

@@ -1,0 +1,95 @@
+﻿const Parser = require("tree-sitter");
+const javascript = require("tree-sitter-javascript");
+const grammars = require("tree-sitter-typescript");
+const ts = require("typescript");
+
+const sourcePath = /\.(?:[cm]?[jt]s|[jt]sx)$/i;
+const ignored = /(?:^|\/)(?:node_modules|dist|build|coverage|vendor|\.[^/]+)(?:\/|$)|(?:\.min|\.generated)\./i;
+const methods = new Set(["get", "post", "put", "patch", "delete"]);
+
+function parse(path, source) {
+  const parser = new Parser();
+  parser.setLanguage(/\.tsx$/i.test(path) ? grammars.tsx : /\.[cm]?ts$/i.test(path) ? grammars.typescript : javascript);
+  const syntaxIncomplete = parser.parse(source).rootNode.hasError;
+  const file = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true);
+  const endpoints = [];
+  const consumers = [];
+  const symbols = [];
+  const imports = [];
+  const exports = [];
+  const propertyReads = new Map();
+  function visit(node) {
+    const line = file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1;
+    if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node) ||
+         ts.isInterfaceDeclaration(node) || ts.isTypeAliasDeclaration(node) ||
+         ts.isMethodDeclaration(node) || ts.isVariableDeclaration(node)) && node.name) {
+      symbols.push({ name: node.name.getText(file), line, kind: ts.SyntaxKind[node.kind] });
+    }
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier && ts.isStringLiteralLike(node.moduleSpecifier)) {
+      (ts.isImportDeclaration(node) ? imports : exports).push({ module: node.moduleSpecifier.text, line });
+    }
+    if (ts.isPropertyAccessExpression(node) && propertyReads.size < 300) {
+      if (!propertyReads.has(node.name.text)) propertyReads.set(node.name.text, line);
+    }
+    if (ts.isCallExpression(node)) {
+      const { expression: callee, arguments: args } = node;
+      const first = args[0];
+      const method = ts.isPropertyAccessExpression(callee) ? callee.name.text : "";
+      if (first && ts.isStringLiteralLike(first)) {
+        const route = first.text.replace(/^https?:\/\/[^/]+/i, "").split("?")[0];
+        const handler = args[args.length - 1];
+        if (methods.has(method) && ["app", "router", "server"].includes(callee.expression.getText(file)) &&
+            (ts.isArrowFunction(handler) || ts.isFunctionExpression(handler))) {
+          const fields = new Set();
+          function collect(child) {
+            if (ts.isCallExpression(child) && ts.isPropertyAccessExpression(child.expression) &&
+                child.expression.name.text === "json" && child.arguments[0] &&
+                ts.isObjectLiteralExpression(child.arguments[0])) {
+              for (const property of child.arguments[0].properties) {
+                if (property.name && (ts.isIdentifier(property.name) || ts.isStringLiteralLike(property.name))) {
+                  fields.add(property.name.text);
+                }
+              }
+            }
+            ts.forEachChild(child, collect);
+          }
+          collect(handler);
+          endpoints.push({ route, method, fields: [...fields], path, line });
+        } else if (route.startsWith("/") && (methods.has(method) || callee.getText(file) === "fetch")) {
+          const options = args[1];
+          const fetchMethod = options && ts.isObjectLiteralExpression(options) &&
+            options.properties.find(property => ts.isPropertyAssignment(property) &&
+              property.name.getText(file) === "method" && ts.isStringLiteralLike(property.initializer));
+          consumers.push({ route, method: method || (fetchMethod ? fetchMethod.initializer.text.toLowerCase() : "get"), path, line });
+        }
+      }
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(file);
+  return { endpoints, consumers, symbols: symbols.slice(0, 1000), imports, exports,
+    propertyReads: [...propertyReads].map(([name, line]) => ({ name, line })), syntaxIncomplete };
+}
+
+const normalize = route => route.replace(/\/+$/, "").replace(/\/:[^/]+/g, "/:");
+const matches = (endpoint, consumer) => {
+  if (endpoint.method !== consumer.method) return false;
+  const producer = normalize(endpoint.route).split("/");
+  const target = normalize(consumer.route).split("/");
+  return producer.length === target.length && producer.every((part, index) => part === ":" || part === target[index]);
+};
+
+function changes(before, after) {
+  return before.endpoints.flatMap(endpoint => {
+    const next = after.endpoints.find(candidate => matches(endpoint, candidate));
+    if (!next) return [{ ...endpoint, type: "endpoint removed", fields: [] }];
+    if (!next.fields.length) return [];
+    const fields = endpoint.fields.filter(field => !next.fields.includes(field));
+    return fields.length ? [{ ...endpoint, fields, type: "response fields removed" }] : [];
+  });
+}
+
+module.exports = { parse, changes, matches, sourcePath, ignored };
+
+
+

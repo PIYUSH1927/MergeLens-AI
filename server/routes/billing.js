@@ -1,0 +1,87 @@
+﻿const express = require("express");
+const { createHmac, randomUUID, timingSafeEqual } = require("node:crypto");
+const mongoose = require("mongoose");
+const Razorpay = require("razorpay");
+const User = require("../models/User");
+const { authenticate } = require("./authRoutes");
+
+const router = express.Router();
+const plans = {
+  499: "Pro Plan (₹499/month)",
+  1499: "Enterprise Plan (₹1,499/month)",
+};
+const Order = mongoose.model("Order", new mongoose.Schema({
+  orderId: { type: String, index: true },
+  userId: mongoose.Schema.Types.ObjectId,
+  amount: Number,
+  currency: String,
+  status: { type: String, default: "pending" },
+  paymentId: String,
+  date: { type: Date, default: Date.now },
+}));
+const Payment = mongoose.model("Payment", new mongoose.Schema({
+  paymentId: String, orderId: String, signature: String, amount: Number,
+  date: { type: Date, default: Date.now },
+}));
+
+function gateway(req, res, next) {
+  const { RAZORPAY_KEY_ID: key, RAZORPAY_SECRET: secret } = process.env;
+  if (!key || !secret) return res.status(503).json({ message: "Checkout is unavailable" });
+  req.razorpay = new Razorpay({ key_id: key, key_secret: secret });
+  next();
+}
+const handle = action => (req, res, next) => Promise.resolve(action(req, res)).catch(next);
+
+router.get("/get-razorpay-key", gateway, (req, res) => res.json({ key: process.env.RAZORPAY_KEY_ID }));
+router.post("/create-order", authenticate, gateway, handle(async (req, res) => {
+  const { amount } = req.body;
+  if (!Number.isInteger(amount) || !Object.hasOwn(plans, amount)) {
+    return res.status(400).json({ message: "Select an available plan" });
+  }
+  const order = await req.razorpay.orders.create({
+    amount: amount * 100, currency: "INR", receipt: randomUUID(),
+  });
+  await Order.create({ orderId: order.id, amount, currency: "INR", userId: req.user._id });
+  res.json({ orderId: order.id });
+}));
+
+router.post("/verify-payment", authenticate, gateway, handle(async (req, res) => {
+  const { razorpay_payment_id: paymentId, razorpay_order_id: orderId, razorpay_signature: signature } = req.body;
+  if (typeof paymentId !== "string" || !/^pay_[A-Za-z0-9]+$/.test(paymentId) ||
+      typeof orderId !== "string" || !/^order_[A-Za-z0-9]+$/.test(orderId) ||
+      typeof signature !== "string" || !/^[a-f0-9]{64}$/i.test(signature)) {
+    return res.status(400).json({ message: "Invalid payment details" });
+  }
+  const expected = createHmac("sha256", process.env.RAZORPAY_SECRET).update(orderId + "|" + paymentId).digest();
+  if (!timingSafeEqual(expected, Buffer.from(signature, "hex"))) {
+    return res.status(400).json({ message: "Invalid payment signature" });
+  }
+  const order = await Order.findOne({ orderId, userId: req.user._id });
+  if (!order || !Object.hasOwn(plans, order.amount)) return res.sendStatus(404);
+  const payment = await req.razorpay.payments.fetch(paymentId);
+  if (payment.status !== "captured" || payment.order_id !== orderId ||
+      payment.amount !== order.amount * 100 || payment.currency !== order.currency) {
+    return res.status(409).json({ message: "Razorpay has not confirmed this payment" });
+  }
+  await mongoose.connection.transaction(async session => {
+    const changed = await Order.updateOne({ _id: order._id, status: "pending" },
+      { status: "paid", paymentId }, { session });
+    if (!changed.modifiedCount) return;
+    const planExpiry = new Date();
+    planExpiry.setDate(planExpiry.getDate() + 30);
+    await User.updateOne({ _id: req.user._id }, { currentPlan: plans[order.amount], planExpiry }, { session });
+    await Payment.create([{ paymentId, orderId, signature, amount: order.amount }], { session });
+  });
+  res.json({ success: true, paymentId, currentPlan: plans[order.amount] });
+}));
+
+function startPlanExpiry() {
+  const expire = () => User.updateMany({ planExpiry: { $lte: new Date() } },
+    { currentPlan: "Free Plan (₹0/month)", planExpiry: null }).catch(error => {
+    console.error("Plan expiry failed", error.name);
+  });
+  expire();
+  setInterval(expire, 24 * 60 * 60 * 1000).unref();
+}
+
+module.exports = { billing: router, startPlanExpiry };
