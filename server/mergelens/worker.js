@@ -154,7 +154,7 @@ async function analyze(workspace, repository, token, number) {
   if (workspace.publishChecks && repository.installationId) {
     await github(token, `${base}/check-runs`, {
       method: "POST",
-      body: JSON.stringify({ name: "RippleAI impact analysis", head_sha: pull.head.sha,
+      body: JSON.stringify({ name: "MergeLens AI impact analysis", head_sha: pull.head.sha,
         status: "completed", conclusion: findings.length || warning ? "neutral" : "success",
         output: { title: `${findings.length} potential impact findings`,
           summary: [warning, ...findings.slice(0, 25).map(f => `${f.severity}: ${f.type} in ${f.path}:${f.line}`)].filter(Boolean).join("\n") ||

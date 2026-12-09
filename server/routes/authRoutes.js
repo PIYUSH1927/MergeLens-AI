@@ -32,10 +32,10 @@ router.post("/sendotp", async (req, res) => {
 
   try {
     await resend.emails.send({
-      from: "RippleAI <onboarding@resend.dev>",
+      from: "MergeLens AI <onboarding@resend.dev>",
       to: email,
-      subject: "Your RippleAI verification code",
-      text: `Your RippleAI verification code is ${otp}.`,
+      subject: "Your MergeLens AI verification code",
+      text: `Your MergeLens AI verification code is ${otp}.`,
     });
     res.status(200).json({ message: "OTP sent successfully" });
   } catch (error) {

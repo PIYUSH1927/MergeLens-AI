@@ -5,11 +5,11 @@ const cors = require("cors");
 const session = require("express-session");
 const passport = require("./config/passport");
 const { router: auth } = require("./routes/authRoutes");
-const { router: ripple, webhook } = require("./ripple/routes");
+const { router: mergeLens, webhook } = require("./mergelens/routes");
 const { frontendOrigin } = require("./config/frontend");
 const profile = require("./routes/userRoutes");
 const { billing, startPlanExpiry } = require("./routes/billing");
-const { startWorker } = require("./ripple/worker");
+const { startWorker } = require("./mergelens/worker");
 
 const app = express();
 app.disable("x-powered-by");
@@ -30,7 +30,7 @@ app.use(passport.session());
 app.get("/api/ping", (req, res) => res.json({ status: "ok" }));
 app.use("/api/auth", auth);
 app.use("/api/github", auth);
-app.use("/api/ripple", ripple);
+app.use(["/api/mergelens", "/api/ripple"], mergeLens);
 app.use("/api/user", profile);
 app.use(billing);
 app.use((error, req, res, next) => {
@@ -48,10 +48,10 @@ async function start() {
     startWorker("analysis");
   }
   const port = Number(process.env.PORT || 5000);
-  app.listen(port, () => console.log(`RippleAI API listening on port ${port}`));
+  app.listen(port, () => console.log(`MergeLens AI API listening on port ${port}`));
 }
 if (require.main === module) start().catch(error => {
-  console.error("RippleAI could not start", error.name);
+  console.error("MergeLens AI could not start", error.name);
   process.exitCode = 1;
 });
 module.exports = app;

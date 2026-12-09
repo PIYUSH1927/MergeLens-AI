@@ -1,12 +1,12 @@
 {
-  "name": "server",
+  "name": "mergelens-ai-server",
   "version": "1.0.0",
   "main": "index.js",
   "scripts": {
     "start": "node app.js",
     "dev": "nodemon app.js",
-    "test": "node --test ripple/ripple.test.js",
-    "worker": "node ripple/standalone-worker.js"
+    "test": "node --test mergelens/mergelens.test.js",
+    "worker": "node mergelens/standalone-worker.js"
   },
   "author": "",
   "license": "ISC",

@@ -39,6 +39,7 @@ test("HTTP entrypoints deny anonymous access and invalid webhook signatures", as
     await new Promise(resolve => server.once("listening", resolve));
     const origin = "http://127.0.0.1:" + server.address().port;
     assert.equal((await fetch(origin + "/api/ping")).status, 200);
+    assert.equal((await fetch(origin + "/api/mergelens/workspaces")).status, 401);
     assert.equal((await fetch(origin + "/api/ripple/workspaces")).status, 401);
     assert.equal((await fetch(origin + "/api/user/123")).status, 401);
     assert.equal((await fetch(origin + "/create-order", { method: "POST" })).status, 401);
@@ -57,10 +58,10 @@ test("HTTP entrypoints deny anonymous access and invalid webhook signatures", as
 test("accepts an explicitly configured frontend origin and rejects redirect paths", () => {
   const { frontendOrigin } = require("../config/frontend");
   assert.equal(frontendOrigin(""), "http://localhost:3000");
-  assert.equal(frontendOrigin("https://ripple.example/"), "https://ripple.example");
+  assert.equal(frontendOrigin("https://mergelens.example/"), "https://mergelens.example");
   assert.equal(frontendOrigin("http://localhost:3000"), "http://localhost:3000");
-  assert.throws(() => frontendOrigin("https://ripple.example/redirect"));
-  assert.throws(() => frontendOrigin("http://ripple.example"));
+  assert.throws(() => frontendOrigin("https://mergelens.example/redirect"));
+  assert.throws(() => frontendOrigin("http://mergelens.example"));
 });
 
 test("indexes a source file close to the snapshot size limit", () => {
@@ -86,4 +87,13 @@ test("branch discovery reads multiple pages using the supplied GitHub token", as
   assert.equal(branches.at(-1).name, "release/next");
   assert.equal(request.mock.callCount(), 2);
   assert.equal(request.mock.calls[0].arguments[1].headers.Authorization, "Bearer test-github-token");
+});
+
+test("rebranded models use the existing MongoDB collections", () => {
+  const { Workspace, Repository, Document, Edge, Job, Report, Cache, Usage } = require("./models");
+  assert.deepEqual(
+    [Workspace, Repository, Document, Edge, Job, Report, Cache, Usage].map(model => model.collection.name),
+    ["rippleworkspaces", "ripplerepositories", "rippledocuments", "rippleedges", "ripplejobs",
+      "ripplereports", "rippleembeddings", "rippleusages"],
+  );
 });
