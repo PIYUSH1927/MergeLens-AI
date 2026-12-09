@@ -16,7 +16,12 @@ app.disable("x-powered-by");
 app.post("/api/webhooks/github", express.raw({ type: "application/json", limit: "2mb" }), webhook);
 app.use(express.json({ limit: "32kb" }));
 app.use(cors({
-  origin: ["http://localhost:3000", "https://www.docufyai.in", frontendOrigin()],
+  origin: [
+    "http://localhost:3000",
+    "https://www.docufyai.in",
+    "https://mergelensai-piyush-padias-projects-f61fb797.vercel.app",
+    frontendOrigin(),
+  ],
   credentials: true,
 }));
 app.use(session({

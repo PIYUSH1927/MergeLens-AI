@@ -39,6 +39,13 @@ test("HTTP entrypoints deny anonymous access and invalid webhook signatures", as
     await new Promise(resolve => server.once("listening", resolve));
     const origin = "http://127.0.0.1:" + server.address().port;
     assert.equal((await fetch(origin + "/api/ping")).status, 200);
+    const vercelOrigin = "https://mergelensai-piyush-padias-projects-f61fb797.vercel.app";
+    const preflight = site => fetch(origin + "/api/auth/login", {
+      method: "OPTIONS",
+      headers: { Origin: site, "Access-Control-Request-Method": "POST", "Access-Control-Request-Headers": "content-type" },
+    });
+    assert.equal((await preflight(vercelOrigin)).headers.get("access-control-allow-origin"), vercelOrigin);
+    assert.equal((await preflight("https://unrelated-site.vercel.app")).headers.get("access-control-allow-origin"), null);
     const plans = await fetch(origin + "/api/mergelens/plans");
     assert.equal(plans.status, 200);
     assert.equal((await plans.json()).Free.analysesPerMonth, 10);

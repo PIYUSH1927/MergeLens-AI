@@ -70,3 +70,19 @@
 .mergelens-auth .loading-overlay { position: fixed; inset: 0; z-index: 9; display: grid; place-items: center; background: #080a0b80; }
 .mergelens-auth .loading-spinner { width: 25px; height: 25px; border: 2px solid var(--border); border-top-color: var(--accent); border-radius: 50%; animation: spin .7s linear infinite; }
 .mergelens-auth .toast { position: fixed; top: 16px; right: 16px; padding: 12px; background: #233830; color: var(--accent); border-radius: 8px; }
+
+.mergelens-password-field { position: relative; }
+.mergelens-auth .mergelens-password-field input { padding-right: 48px; }
+.mergelens-auth .mergelens-password-toggle {
+  position: absolute;
+  inset: 4px 4px 4px auto;
+  width: 38px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+}
+.mergelens-auth .mergelens-password-toggle:hover { color: var(--accent); }
+.mergelens-password-field input::-ms-reveal { display: none; }

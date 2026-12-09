@@ -60,7 +60,7 @@ The local API defaults to port 5000. Its health endpoint is `/api/ping`. Workspa
 
 ### GitHub sign-in
 
-Keep the registered GitHub OAuth callback at `https://sooru-ai.onrender.com/api/auth/github/callback`. The backend redirects the browser to `FRONTEND_URL` plus `/home` after sign-in. Set `FRONTEND_URL` on Render to the hosted frontend's HTTPS origin, or use `http://localhost:3000` for a local demo. The setting applies to all GitHub sign-ins through that Render service.
+Keep the registered GitHub OAuth callback at `https://sooru-ai.onrender.com/api/auth/github/callback`. The backend redirects the browser to `FRONTEND_URL` plus `/home` after sign-in. Set `FRONTEND_URL` on Render to the hosted frontend's HTTPS origin, or use `http://localhost:3000` for a local demo. Use the exact frontend origin with no path. This also allows browser API calls from that origin through CORS. The redirect setting applies to all GitHub sign-ins through that Render service.
 
 ### Signup and password-reset emails
 

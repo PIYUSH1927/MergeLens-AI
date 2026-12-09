@@ -176,3 +176,20 @@ test("remembers the last workspace after signing in again and keeps accounts sep
     global.fetch = previousFetch;
   }
 });
+
+jest.mock("axios", () => ({ post: jest.fn() }));
+
+test("the login eye button shows and hides the password without submitting", () => {
+  const Login = jest.requireActual("./components/Login").default;
+  const axios = require("axios");
+  render(<MemoryRouter><Login onSignIn={() => {}} /></MemoryRouter>);
+  const password = screen.getByLabelText("Password");
+  fireEvent.change(password, { target: { value: "sample-password" } });
+  expect(password).toHaveAttribute("type", "password");
+  fireEvent.click(screen.getByRole("button", { name: "Show password" }));
+  expect(password).toHaveAttribute("type", "text");
+  expect(password).toHaveValue("sample-password");
+  fireEvent.click(screen.getByRole("button", { name: "Hide password" }));
+  expect(password).toHaveAttribute("type", "password");
+  expect(axios.post).not.toHaveBeenCalled();
+});

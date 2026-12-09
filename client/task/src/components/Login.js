@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import axios from "axios";
 import { useNavigate } from "react-router-dom";
 import { FaTimes } from "react-icons/fa";
-import { Github, Radar } from "lucide-react";
+import { Eye, EyeOff, Github, Radar } from "lucide-react";
 import "./Auth.css";
 
 const Login = ({ onSignIn }) => {
@@ -12,6 +12,7 @@ const Login = ({ onSignIn }) => {
   const [otpSent, setOtpSent] = useState(false);
   const [countdown, setCountdown] = useState(0);
   const [loading, setLoading] = useState(false);
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const navigate = useNavigate();
 
   const handleChange = (e) => setFormData({ ...formData, [e.target.name]: e.target.value });
@@ -148,7 +149,16 @@ const Login = ({ onSignIn }) => {
         <p className="form-subtitle">Sign in to your impact analysis workspace.</p>
         <form onSubmit={handleSubmit}>
           <input type="email" name="email" placeholder="Email address" aria-label="Email address" value={formData.email} onChange={handleChange} required />
-          <input type="password" name="password" placeholder="Password" aria-label="Password" value={formData.password} onChange={handleChange} required />
+          <div className="mergelens-password-field">
+            <input id="login-password" type={passwordVisible ? "text" : "password"} name="password"
+              placeholder="Password" aria-label="Password" autoComplete="current-password"
+              value={formData.password} onChange={handleChange} required />
+            <button type="button" className="mergelens-password-toggle" aria-controls="login-password"
+              aria-label={passwordVisible ? "Hide password" : "Show password"}
+              onClick={() => setPasswordVisible(visible => !visible)}>
+              {passwordVisible ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+            </button>
+          </div>
           <button type="submit" disabled={loading}>{loading ? "Signing in..." : "Sign In"}</button>
         </form>
 
