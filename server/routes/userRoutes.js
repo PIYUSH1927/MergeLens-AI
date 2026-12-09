@@ -4,7 +4,7 @@ const { authenticate } = require("./authRoutes");
 const { planFor } = require("../mergelens/planLimits");
 
 const router = express.Router();
-const publicFields = "firstName lastName email phone currentPlan Imports planExpiry githubId username avatar";
+const publicFields = "firstName lastName email phone currentPlan Imports githubId username avatar";
 
 router.use("/:id", authenticate, (req, res, next) => {
   if (req.user.id !== req.params.id) return res.status(403).json({ error: "Profile access denied" });
@@ -15,7 +15,7 @@ router.get("/:id", async (req, res, next) => {
     const user = await User.findById(req.user.id).select(publicFields);
     if (!user) return res.sendStatus(404);
     const profile = user.toObject();
-    if (planFor(profile) === "Free") profile.currentPlan = "Free Plan (\u20b90/month)";
+    if (planFor(profile) === "Free") profile.currentPlan = "Free Plan";
     res.json(profile);
   } catch (error) {
     next(error);

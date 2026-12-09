@@ -8,7 +8,7 @@ const { router: auth } = require("./routes/authRoutes");
 const { router: mergeLens, webhook } = require("./mergelens/routes");
 const { frontendOrigin } = require("./config/frontend");
 const profile = require("./routes/userRoutes");
-const { billing, startPlanExpiry } = require("./routes/billing");
+const { billing } = require("./routes/billing");
 const { startWorker } = require("./mergelens/worker");
 
 const app = express();
@@ -42,7 +42,6 @@ app.use((error, req, res, next) => {
 
 async function start() {
   await mongoose.connect(process.env.MONGO_URI);
-  startPlanExpiry();
   if (process.env.RUN_WORKER !== "false") {
     startWorker("index");
     startWorker("analysis");

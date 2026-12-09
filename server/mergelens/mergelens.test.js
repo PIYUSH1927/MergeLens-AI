@@ -238,12 +238,11 @@ test("AI explanations default to on and preserve an explicit off setting", () =>
   assert.equal(Workspace.hydrate({ name: "Existing workspace", shareWithGemini: false }).shareWithGemini, false);
 });
 
-test("plan enforcement allows use up to the cap and treats expired paid plans as Free", () => {
+test("plan enforcement keeps paid access active and applies usage caps", () => {
   const { limits, planFor, enforceLimit } = require("./planLimits");
-  const today = new Date("2026-12-09T00:00:00Z");
-  assert.equal(planFor({ currentPlan: "Pro Plan", planExpiry: "2026-12-10" }, today), "Pro");
-  assert.equal(planFor({ currentPlan: "Enterprise Plan", planExpiry: "2026-12-08" }, today), "Free");
-  assert.equal(planFor({ currentPlan: "Enterprise Plan" }, today), "Free");
+  assert.equal(planFor({ currentPlan: "Pro Plan" }), "Pro");
+  assert.equal(planFor({ currentPlan: "Enterprise Plan", planExpiry: "2026-12-08" }), "Enterprise");
+  assert.equal(planFor({ currentPlan: "Free Plan" }), "Free");
   assert.doesNotThrow(() => enforceLimit("Free", 9, limits.Free.analysesPerMonth, "PR analyses"));
   assert.throws(() => enforceLimit("Free", 10, limits.Free.analysesPerMonth, "PR analyses"),
     { status: 429, code: "PLAN_LIMIT" });
@@ -264,4 +263,79 @@ test("PR quota uses the account and UTC calendar month and blocks overflow befor
   count = 10;
   await assert.rejects(reserveAnalysis("account-a", "Free", 10, session, date), { code: "PLAN_LIMIT" });
   assert.equal(write.mock.callCount(), 1);
+});
+
+test("both INR 1 test orders activate the persisted plan after capture", async t => {
+  const { createHmac } = require("node:crypto");
+  const mongoose = require("mongoose");
+  const Razorpay = require("razorpay");
+  const User = require("../models/User");
+  const jwt = require("jsonwebtoken");
+  const app = require("../app");
+  const Order = mongoose.model("Order");
+  const Payment = mongoose.model("Payment");
+  const orders = new Map();
+  const user = { _id: new mongoose.Types.ObjectId(), email: "tester@example.net" };
+  const settings = {
+    RAZORPAY_KEY_ID: "test-key", RAZORPAY_SECRET: "test-secret",
+  };
+  const previous = Object.fromEntries(Object.keys(settings).map(key => [key, process.env[key]]));
+  Object.assign(process.env, settings);
+
+  t.mock.method(User, "findById", async () => user);
+  const updateUser = t.mock.method(User, "updateOne", async () => ({ modifiedCount: 1 }));
+  t.mock.method(Order, "create", async order => { orders.set(order.orderId, order); });
+  t.mock.method(Order, "findOne", async ({ orderId }) => orders.get(orderId));
+  t.mock.method(Order, "updateOne", async () => ({ modifiedCount: 1 }));
+  t.mock.method(Payment, "create", async () => []);
+  t.mock.method(mongoose.connection, "transaction", async callback => callback({}));
+  t.mock.method(Razorpay.prototype, "addResources", function () {
+    this.orders = { create: async ({ amount }) => {
+      assert.equal(amount, 100);
+      return { id: "order_" + (orders.size + 1) };
+    } };
+    this.payments = { fetch: async id => ({
+      status: "captured", amount: 100, currency: "INR", order_id: "order_" + id.slice(4),
+    }) };
+  });
+
+  const server = app.listen(0, "127.0.0.1");
+  try {
+    await new Promise(resolve => server.once("listening", resolve));
+    const origin = "http://127.0.0.1:" + server.address().port;
+    const token = jwt.sign({ id: user._id.toString() }, process.env.JWT_SECRET);
+    const call = (path, body) => fetch(origin + path, {
+      headers: { Authorization: "Bearer " + token, "Content-Type": "application/json" },
+      ...(body && { method: "POST", body: JSON.stringify(body) }),
+    });
+
+    const quote = await call("/billing/prices");
+    assert.deepEqual(await quote.json(), { testing: true, prices: { Pro: 1, Enterprise: 1 } });
+
+    for (const plan of ["Pro", "Enterprise"]) {
+      const response = await call("/create-order", { plan });
+      assert.equal(response.status, 200);
+      const { orderId, amount } = await response.json();
+      assert.equal(amount, 100);
+      assert.equal(orders.get(orderId).plan, plan);
+      const paymentId = "pay_" + orderId.slice(6);
+      const signature = createHmac("sha256", settings.RAZORPAY_SECRET).update(orderId + "|" + paymentId).digest("hex");
+      const verified = await call("/verify-payment", {
+        razorpay_order_id: orderId, razorpay_payment_id: paymentId, razorpay_signature: signature,
+        plan: plan === "Pro" ? "Enterprise" : "Pro",
+      });
+      assert.equal(verified.status, 200);
+      assert.equal((await verified.json()).currentPlan, plan + " Plan");
+    }
+    assert.deepEqual(updateUser.mock.calls.map(call => call.arguments[1]), [
+      { currentPlan: "Pro Plan", planExpiry: null },
+      { currentPlan: "Enterprise Plan", planExpiry: null },
+    ]);
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    await new Promise(resolve => server.close(resolve));
+  }
 });

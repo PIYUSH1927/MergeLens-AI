@@ -8,8 +8,7 @@ const limits = {
   Enterprise: { workspaces: null, repositoriesPerWorkspace: null, analysesPerMonth: null },
 };
 
-function planFor(user, now = new Date()) {
-  if (!user.planExpiry || !(new Date(user.planExpiry) > now)) return "Free";
+function planFor(user) {
   if (/^Enterprise Plan\b/i.test(user.currentPlan || "")) return "Enterprise";
   if (/^Pro Plan\b/i.test(user.currentPlan || "")) return "Pro";
   return "Free";

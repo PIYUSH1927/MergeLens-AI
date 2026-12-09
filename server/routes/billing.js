@@ -6,14 +6,26 @@ const User = require("../models/User");
 const { authenticate } = require("./authRoutes");
 
 const router = express.Router();
-const plans = {
-  499: "Pro Plan (₹499/month)",
-  1499: "Enterprise Plan (₹1,499/month)",
-};
+const standardPrices = { Pro: 499, Enterprise: 1499 };
+
+// Set to false after the live checkout test to restore standard prices.
+const temporaryCheckoutPricing = true;
+
+function checkoutPrices() {
+  return {
+    testing: temporaryCheckoutPricing,
+    prices: temporaryCheckoutPricing ? { Pro: 1, Enterprise: 1 } : standardPrices,
+  };
+}
+
+function legacyPlan(amount) {
+  return Object.keys(standardPrices).find(plan => standardPrices[plan] === amount);
+}
 const Order = mongoose.model("Order", new mongoose.Schema({
   orderId: { type: String, index: true },
   userId: mongoose.Schema.Types.ObjectId,
   amount: Number,
+  plan: String,
   currency: String,
   status: { type: String, default: "pending" },
   paymentId: String,
@@ -32,17 +44,25 @@ function gateway(req, res, next) {
 }
 const handle = action => (req, res, next) => Promise.resolve(action(req, res)).catch(next);
 
+router.get("/billing/prices", authenticate, (req, res) => res.json(checkoutPrices()));
 router.get("/get-razorpay-key", gateway, (req, res) => res.json({ key: process.env.RAZORPAY_KEY_ID }));
 router.post("/create-order", authenticate, gateway, handle(async (req, res) => {
-  const { amount } = req.body;
-  if (!Number.isInteger(amount) || !Object.hasOwn(plans, amount)) {
+  const requestedPlan = req.body.plan;
+  if (temporaryCheckoutPricing && requestedPlan == null) {
+    return res.status(409).json({ message: "Refresh Pricing before placing a temporary checkout order." });
+  }
+  const plan = requestedPlan ?? legacyPlan(req.body.amount);
+  if (typeof plan !== "string" || !Object.hasOwn(standardPrices, plan)) {
     return res.status(400).json({ message: "Select an available plan" });
   }
+  const { prices } = checkoutPrices();
+  // Older clients still expect an order at their displayed standard amount.
+  const amount = requestedPlan == null ? standardPrices[plan] : prices[plan];
   const order = await req.razorpay.orders.create({
     amount: amount * 100, currency: "INR", receipt: randomUUID(),
   });
-  await Order.create({ orderId: order.id, amount, currency: "INR", userId: req.user._id });
-  res.json({ orderId: order.id });
+  await Order.create({ orderId: order.id, plan, amount, currency: "INR", userId: req.user._id });
+  res.json({ orderId: order.id, amount: amount * 100, currency: "INR" });
 }));
 
 router.post("/verify-payment", authenticate, gateway, handle(async (req, res) => {
@@ -57,7 +77,10 @@ router.post("/verify-payment", authenticate, gateway, handle(async (req, res) =>
     return res.status(400).json({ message: "Invalid payment signature" });
   }
   const order = await Order.findOne({ orderId, userId: req.user._id });
-  if (!order || !Object.hasOwn(plans, order.amount)) return res.sendStatus(404);
+  if (!order) return res.sendStatus(404);
+  const plan = order.plan || legacyPlan(order.amount);
+  if (typeof plan !== "string" || !Object.hasOwn(standardPrices, plan)) return res.sendStatus(404);
+  const currentPlan = plan + " Plan";
   const payment = await req.razorpay.payments.fetch(paymentId);
   if (payment.status !== "captured" || payment.order_id !== orderId ||
       payment.amount !== order.amount * 100 || payment.currency !== order.currency) {
@@ -67,20 +90,10 @@ router.post("/verify-payment", authenticate, gateway, handle(async (req, res) =>
     const changed = await Order.updateOne({ _id: order._id, status: "pending" },
       { status: "paid", paymentId }, { session });
     if (!changed.modifiedCount) return;
-    const planExpiry = new Date();
-    planExpiry.setDate(planExpiry.getDate() + 30);
-    await User.updateOne({ _id: req.user._id }, { currentPlan: plans[order.amount], planExpiry }, { session });
+    await User.updateOne({ _id: req.user._id }, { currentPlan, planExpiry: null }, { session });
     await Payment.create([{ paymentId, orderId, signature, amount: order.amount }], { session });
   });
-  res.json({ success: true, paymentId, currentPlan: plans[order.amount] });
+  res.json({ success: true, paymentId, currentPlan });
 }));
 
-function startPlanExpiry() {
-  const expire = () => User.updateMany({ planExpiry: { $lte: new Date() } },
-    { currentPlan: "Free Plan (₹0/month)", planExpiry: null }).catch(error => {
-    console.error("Plan expiry failed", error.name);
-  });
-  setInterval(expire, 24 * 60 * 60 * 1000).unref();
-}
-
-module.exports = { billing: router, startPlanExpiry };
+module.exports = { billing: router, checkoutPrices };
